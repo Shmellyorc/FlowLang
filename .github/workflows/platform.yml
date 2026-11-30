@@ -13,10 +13,34 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: linux-x64, runner: ubuntu-24.04, qt-host: linux, qt-arch: linux_gcc_64, arch: x64, llvm-asset: LLVM-23.1.6-Linux-X64.tar.zst }
-          - { target: linux-arm64, runner: ubuntu-24.04-arm, qt-host: linux_arm64, qt-arch: linux_gcc_arm64, arch: arm64, llvm-asset: LLVM-23.1.6-Linux-ARM64.tar.zst }
-          - { target: windows-x64, runner: windows-2022, qt-host: windows, qt-arch: win64_msvc2022_64, arch: x64, conda-platform: win-64 }
-          - { target: windows-arm64, runner: windows-11-arm, qt-host: windows_arm64, qt-arch: win64_msvc2022_arm64, arch: arm64, conda-platform: win-arm64 }
+          - target: linux-x64
+            runner: ubuntu-24.04
+            qt-host: linux
+            qt-arch: linux_gcc_64
+            arch: x64
+            llvm-asset: LLVM-23.1.6-Linux-X64.tar.zst
+            llvm-sha256: 59e14234f145927f982b50627e8bafaf2fca50151b7d973d6a0b40796ddcfe9a
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            qt-host: linux_arm64
+            qt-arch: linux_gcc_arm64
+            arch: arm64
+            llvm-asset: LLVM-23.1.6-Linux-ARM64.tar.zst
+            llvm-sha256: be9ce7840a8f5273cb22305cc6227f737f05735d84df889dad0e123660902698
+          - target: windows-x64
+            runner: windows-2022
+            qt-host: windows
+            qt-arch: win64_msvc2022_64
+            arch: x64
+            conda-platform: win-64
+            micromamba-sha256: f8b4284bd4eb1134122eaf93b3ea6c7be567e596de5829e1a6f478e34e41974a
+          - target: windows-arm64
+            runner: windows-11-arm
+            qt-host: windows_arm64
+            qt-arch: win64_msvc2022_arm64
+            arch: arm64
+            conda-platform: win-arm64
+            micromamba-sha256: 1fcb3463c684d02366a3d447c153d00922decb16999eef7fb4634d0942a9093e
           - { target: macos-x64, runner: macos-15-intel, qt-host: mac, qt-arch: clang_64, arch: x64 }
           - { target: macos-arm64, runner: macos-15, qt-host: mac, qt-arch: clang_64, arch: arm64 }
     env:
@@ -56,8 +80,9 @@ jobs:
         shell: bash
         env:
           LLVM_ASSET: ${{ matrix.llvm-asset }}
+          LLVM_SHA256: ${{ matrix.llvm-sha256 }}
         run: |
-          python tests/release_archive.py llvm/llvm-project "llvmorg-$LLVM_VERSION" "$LLVM_ASSET" "$RUNNER_TEMP/$LLVM_ASSET"
+          python tests/release_archive.py llvm/llvm-project "llvmorg-$LLVM_VERSION" "$LLVM_ASSET" "$RUNNER_TEMP/$LLVM_ASSET" "$LLVM_SHA256"
           mkdir -p "$RUNNER_TEMP/llvm"
           zstd --long=30 -dc "$RUNNER_TEMP/$LLVM_ASSET" | tar --strip-components=1 -xf - -C "$RUNNER_TEMP/llvm"
       - name: Install the DLL CRT build of LLVM on Windows
@@ -65,10 +90,11 @@ jobs:
         shell: pwsh
         env:
           CONDA_PLATFORM: ${{ matrix.conda-platform }}
+          MICROMAMBA_SHA256: ${{ matrix.micromamba-sha256 }}
         run: |
           $asset = "micromamba-$env:CONDA_PLATFORM.exe"
           $micromamba = Join-Path $env:RUNNER_TEMP $asset
-          python tests/release_archive.py mamba-org/micromamba-releases 2.10.0-0 $asset $micromamba
+          python tests/release_archive.py mamba-org/micromamba-releases 2.10.0-0 $asset $micromamba $env:MICROMAMBA_SHA256
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $sdk = Join-Path $env:RUNNER_TEMP "flowlang-llvm"
           & $micromamba create --yes --root-prefix (Join-Path $env:RUNNER_TEMP "mamba") `
@@ -121,7 +147,8 @@ jobs:
         shell: bash
         run: |
           asset="llvm-project-$LLVM_VERSION.src.tar.xz"
-          python tests/release_archive.py llvm/llvm-project "llvmorg-$LLVM_VERSION" "$asset" "$RUNNER_TEMP/$asset"
+          python tests/release_archive.py llvm/llvm-project "llvmorg-$LLVM_VERSION" "$asset" "$RUNNER_TEMP/$asset" \
+            d3b86ab29cfb4445a6652e5c2642ccc75e04e38084dde3701d323320f35a31da
           mkdir -p "$RUNNER_TEMP/llvm-source"
           tar -xJf "$RUNNER_TEMP/$asset" --strip-components=1 -C "$RUNNER_TEMP/llvm-source"
           cmake -S "$RUNNER_TEMP/llvm-source/llvm" -B "$RUNNER_TEMP/llvm-build" -G Ninja \
