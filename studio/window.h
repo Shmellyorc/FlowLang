@@ -1,6 +1,7 @@
 #pragma once
 
 #include "compiler/analysis.h"
+#include "document/storage.h"
 #include "studio/theme.h"
 #include "studio/catalog.h"
 #include "studio/expressionedit.h"
@@ -17,6 +18,7 @@
 #include <optional>
 
 class QAction;
+class QCheckBox;
 class QComboBox;
 class QDockWidget;
 class QFormLayout;
@@ -71,6 +73,11 @@ private:
     void openProject();
     void useProject(QString path, Project project);
     void newSheet(SheetKind kind);
+    void importModule(bool dependency = false);
+    bool addProjectImport(const QString& path);
+    void registerAsset();
+    void previewAsset(const QString& path);
+    void goToDefinition();
     void openSheet(const QString& path);
     void closeSheet(int index);
     bool confirmSave(Sheet* only = nullptr);
@@ -82,10 +89,12 @@ private:
     QString sheetPath(const std::string& name) const;
 
     std::expected<std::vector<Document>, QString> sourceDocuments() const;
+    std::expected<storage::Sources, QString> projectSources(const Project* project = nullptr,
+        const QString& draftPath = {}, const Document* draft = nullptr) const;
     std::optional<Program> compile();
     void build();
     void run();
-    void startRun(bool debugging);
+    void startRun(bool debugging, bool profiling = false);
     void debuggerCommand(const QString& command);
     void readRunnerMessages(bool final = false);
     void replyConsoleInput(bool eof);
@@ -121,6 +130,9 @@ private:
     QDockWidget* outputDock_ = nullptr;
     QDockWidget* problemsDock_ = nullptr;
     QDockWidget* debuggerDock_ = nullptr;
+    QDockWidget* watchesDock_ = nullptr;
+    QDockWidget* profilerDock_ = nullptr;
+    QTreeWidget* profileResults_ = nullptr;
     DebuggerPanel* debugger_ = nullptr;
     QPlainTextEdit* output_ = nullptr;
     QWidget* consoleInputRow_ = nullptr;
@@ -152,8 +164,19 @@ private:
     std::vector<Parameter> argumentParameters_;
     std::vector<CallChoices> argumentCompletions_;
     QPushButton* definition_ = nullptr;
+    QPushButton* goToDefinition_ = nullptr;
+    QCheckBox* exported_ = nullptr;
+    QWidget* blockBehavior_ = nullptr;
+    QWidget* blockDetails_ = nullptr;
+    QCheckBox* blockEnabled_ = nullptr;
+    QCheckBox* blockInverted_ = nullptr;
+    QLineEdit* blockDescription_ = nullptr;
+    QLineEdit* blockNotes_ = nullptr;
     QAction* newSheetAction_ = nullptr;
     QAction* newTypesAction_ = nullptr;
+    QAction* newModuleAction_ = nullptr;
+    QAction* importModuleAction_ = nullptr;
+    QAction* dependencyAction_ = nullptr;
     QAction* saveAction_ = nullptr;
     QAction* saveAllAction_ = nullptr;
     QAction* deleteAction_ = nullptr;
@@ -164,6 +187,7 @@ private:
     QAction* publishAction_ = nullptr;
     QAction* stopAction_ = nullptr;
     QAction* debugAction_ = nullptr;
+    QAction* profileAction_ = nullptr;
     QAction* breakpointAction_ = nullptr;
     QAction* pauseAction_ = nullptr;
     QAction* continueAction_ = nullptr;
@@ -180,6 +204,7 @@ private:
     int debugDepth_ = 0;
     QHash<QString, QSet<QString>> breakpoints_;
     QHash<QString, QString> debugFiles_;
+    QHash<QString, QString> debugPaths_;
     QStringDecoder outputDecoder_{QStringDecoder::Utf8};
     QProcess linker_;
     std::unique_ptr<publishing::StagedPublish> stagedPublish_;

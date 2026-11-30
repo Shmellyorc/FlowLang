@@ -106,6 +106,7 @@ private slots:
     void typedWorkshop();
     void collectionsWorkshop();
     void standardInventory();
+    void moduleBoundaries();
     void loopEditing();
     void debugInventory();
     void consoleMethods();
@@ -573,6 +574,7 @@ void Workflow::standardInventory()
     QVERIFY(QFile::copy(QFINDTESTDATA("../examples/json-inventory/main.flow"), directory.filePath("main.flow")));
     QVERIFY(QFile::copy(QFINDTESTDATA("../examples/json-inventory/inventory.json"), inventoryPath));
     QVERIFY(QFile::copy(QFINDTESTDATA("../examples/json-inventory/report.flow"), directory.filePath("report.flow")));
+    QVERIFY(QFile::copy(QFINDTESTDATA("../examples/json-inventory/Inventory.module"), directory.filePath("Inventory.module")));
 
     flow::studio::Window window;
     window.show();
@@ -664,11 +666,16 @@ void Workflow::standardInventory()
 
     sheet->selectBlock("file-found");
     sheet->duplicateBlocks();
-    const auto helper = storage::readDocument(directory.filePath("report.flow"));
-    QVERIFY(helper);
-    const std::vector<Document> duplicated{sheet->document(), *helper};
-    QVERIFY(analyze(duplicated));
-    const auto inventory = analyze(std::array{original, *helper});
+    const auto project = storage::readProject(manifest);
+    QVERIFY(project);
+    const auto duplicated = storage::loadSources(manifest, *project, [&](const QString& path) -> std::expected<Document, QString> {
+        return path == sheet->path() ? std::expected<Document, QString>(sheet->document()) : storage::readDocument(path);
+    });
+    QVERIFY(duplicated);
+    QVERIFY(analyze(duplicated->documents));
+    const auto sources = storage::loadSources(manifest, *project);
+    QVERIFY(sources);
+    const auto inventory = analyze(sources->documents);
     QVERIFY(inventory);
     for (const auto& target : publishTargets()) {
         const auto object = emitNativeObject(*inventory, target.triple);
@@ -719,10 +726,81 @@ void Workflow::standardInventory()
     QCOMPARE(published.readAllStandardOutput().replace("\r\n", "\n"), "Wrote restock.txt\n");
     QCOMPARE(report(), expected);
 
+    auto* profile = window.findChild<QAction*>("profileProject");
+    auto* timings = window.findChild<QTreeWidget*>("profileResults");
+    QVERIFY(profile && timings);
+    profile->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(timings->topLevelItemCount() >= 4, 15000);
+    const auto reads = timings->findItems("Inventory.ReadQuantity", Qt::MatchExactly);
+    QCOMPARE(reads.size(), 1);
+    QCOMPARE(reads.front()->text(1), "7");
+    QTRY_VERIFY_WITH_TIMEOUT(run->isEnabled(), 15000);
+
     QVERIFY(QFile::remove(inventoryPath));
     run->trigger();
     QTRY_COMPARE_WITH_TIMEOUT(output->toPlainText(), "inventory.json was not found.\n", 15000);
     QVERIFY(window.close());
+}
+
+void Workflow::moduleBoundaries()
+{
+    using namespace flow;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto manifest = directory.filePath("Modules.project");
+    const auto modulePath = directory.filePath("Library.module");
+    const auto helperPath = directory.filePath("Helpers.module");
+    const Project project{"modules", "Modules", {"main.flow"}, {"Library.module"}};
+    Document library{"library", {
+        {"item", Record{"Item", true, {{"quantity", Type::Integer}}}, {}, {}, true},
+        {"private", Routine{"Private", {}, Type::Integer}, {{"two", Return{"2"}, {}}}},
+        {"public", Routine{"Public", {}, std::string("Optional<Item>")},
+            {{"construct", Return{"Some(Item(Private()))"}, {}}}, {}, true}
+    }, SheetKind::Module, "Library"};
+    const Document helpers{"helpers", {}, SheetKind::Module, "Helpers", {"Library.module"}};
+    Document main{"main", {
+        {"start", ApplicationStart{}, {
+            {"item-result", Local{{"item", std::string("Optional<Library.Item>"), "Library.Public()"}}, {}},
+            {"use", ConsolePrint{"item.Value.quantity"}, {}}
+        }}
+    }};
+    QVERIFY(storage::write(manifest, project));
+    QVERIFY(storage::write(modulePath, library));
+    QVERIFY(storage::write(helperPath, helpers));
+    const auto mainPath = directory.filePath("main.flow");
+    QVERIFY(storage::write(mainPath, main));
+    auto sources = storage::loadSources(manifest, project);
+    QVERIFY(sources);
+    QCOMPARE(sources->documents.size(), 2);
+    const auto program = analyze(sources->documents);
+    QVERIFY2(program, program ? "" : program.error().message.c_str());
+    QVERIFY(emitNativeObject(*program));
+    const auto scope = flow::studio::symbolsAt(sources->documents, main.id, "use");
+    const auto calls = flow::studio::callableTargets(scope);
+    QCOMPARE(calls.size(), 1);
+    QCOMPARE(calls.front().target, "Library.Public");
+    QCOMPARE(calls.front().blockId, "public");
+    QCOMPARE(typeName(calls.front().signature.result), "Optional<Library.Item>");
+
+    auto* action = findBlock(main, "use");
+    action->content = ConsolePrint{"Library.Private()"};
+    QVERIFY(storage::write(mainPath, main));
+    sources = storage::loadSources(manifest, project);
+    QVERIFY(sources);
+    const auto privateCall = analyze(sources->documents);
+    QVERIFY(!privateCall);
+    QCOMPARE(privateCall.error().location.blockId, "use");
+    QVERIFY(privateCall.error().message.find("private") != std::string::npos);
+
+    library.imports = {"Helpers.module"};
+    QVERIFY(storage::write(modulePath, library));
+    const auto cycle = storage::loadSources(manifest, project);
+    QVERIFY(!cycle);
+    QVERIFY(cycle.error().contains("Circular module import"));
+    QVERIFY(QFile::remove(helperPath));
+    const auto missing = storage::loadSources(manifest, project);
+    QVERIFY(!missing);
+    QVERIFY(missing.error().contains("Module not found"));
 }
 
 void Workflow::consoleMethods()
@@ -890,6 +968,7 @@ void Workflow::debugInventory()
     QVERIFY(QFile::copy(QFINDTESTDATA("../examples/json-inventory/JSON Inventory.project"), manifest));
     QVERIFY(QFile::copy(QFINDTESTDATA("../examples/json-inventory/main.flow"), directory.filePath("main.flow")));
     QVERIFY(QFile::copy(QFINDTESTDATA("../examples/json-inventory/report.flow"), directory.filePath("report.flow")));
+    QVERIFY(QFile::copy(QFINDTESTDATA("../examples/json-inventory/Inventory.module"), directory.filePath("Inventory.module")));
     QVERIFY(QFile::copy(QFINDTESTDATA("../examples/json-inventory/inventory.json"), directory.filePath("inventory.json")));
 
     {
@@ -935,6 +1014,20 @@ void Workflow::debugInventory()
         add("quantity + 1");
         add("entry.quantity + 1");
         QCOMPARE(valueAt(watches, "row + 1"), "row is out of scope");
+
+        app->selectBlock("loaded");
+        breakpoint->trigger();
+        resume->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(resume->isEnabled(), 15000);
+        QCOMPARE(selected(), "loaded");
+        breakpoint->trigger();
+        into->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(resume->isEnabled(), 15000);
+        QCOMPARE(selected(), "load-items");
+        QCOMPARE(stack->topLevelItem(0)->text(0), "Inventory.LoadItems");
+        QCOMPARE(stack->topLevelItem(0)->text(1), "Inventory.module");
+        out->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(resume->isEnabled(), 15000);
 
         app->selectBlock("append-row");
         breakpoint->trigger();

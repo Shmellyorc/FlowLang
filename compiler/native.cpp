@@ -40,7 +40,7 @@ std::expected<int, std::string> execute(const Program& program, const RuntimeSym
         symbols[(*jit)->mangleAndIntern(name)] =
             ExecutorSymbolDef::fromPtr(function, llvm::JITSymbolFlags::Exported);
     };
-    if (!program.debugPoints.empty()) {
+    if (program.profile || !program.debugPoints.empty()) {
         bind("flow_debug_enter", debug.enter);
         bind("flow_debug_point", debug.point);
         bind("flow_debug_leave", debug.leave);
@@ -61,6 +61,7 @@ std::expected<int, std::string> execute(const Program& program, const RuntimeSym
     bind("flow_range_step_error", runtime.range_step_error);
     bind("flow_standard_call", runtime.standard_call);
     bind("flow_console_part", runtime.console_part);
+    bind("flow_outcome_error", runtime.outcome_error);
     bind("flow_collection_new", runtime.collection_new);
     bind("flow_collection_count", runtime.collection_count);
     bind("flow_collection_append", runtime.collection_append);

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -99,6 +100,8 @@ public:
     Session(const Program& program, const QJsonArray& breakpoints)
         : program_(program), breakpoints_(breakpointKeys(breakpoints)), mode_(Mode::Into)
     {
+        if (program.profile)
+            timings_.resize(program.functions.size() + 1);
         pointKeys_.reserve(program.debugPoints.size());
         QSet<QString> executable;
         for (const auto& point : program.debugPoints) {
@@ -119,11 +122,13 @@ public:
             activeSession->readLine(result, eof);
         });
         const DebugHooks hooks{
-            [](std::uint64_t function) { activeSession->frames_.push_back({function, {}, nullptr}); },
+            [](std::uint64_t function) { activeSession->enter(function); },
             [](std::uint64_t point, const FlowValue* values) { activeSession->atPoint(point, values); },
-            [] { activeSession->frames_.pop_back(); }
+            [] { activeSession->leave(); }
         };
         const auto result = execute(program_, runtime, hooks);
+        if (program_.profile)
+            sendProfile();
         send({{"event", "finished"}});
         controller.join();
         flow_console_set_input(nullptr);
@@ -133,11 +138,58 @@ public:
 
 private:
     enum class Mode { Continue, Into, Over, Out };
+    using Clock = std::chrono::steady_clock;
+    using Time = std::chrono::nanoseconds;
     struct Frame {
         std::uint64_t function;
         std::optional<std::size_t> point;
         const FlowValue* values;
+        Clock::time_point started{};
+        Time children{};
     };
+    struct Timing {
+        qint64 calls = 0;
+        Time total{};
+        Time self{};
+    };
+
+    void enter(std::uint64_t function)
+    {
+        frames_.push_back({function, {}, nullptr, program_.profile ? Clock::now() : Clock::time_point{}});
+    }
+
+    void leave()
+    {
+        if (!timings_.empty()) {
+            const auto& frame = frames_.back();
+            const auto elapsed = std::chrono::duration_cast<Time>(Clock::now() - frame.started);
+            auto& timing = timings_[frame.function];
+            ++timing.calls;
+            timing.total += elapsed;
+            timing.self += elapsed - frame.children;
+            if (frames_.size() > 1)
+                frames_[frames_.size() - 2].children += elapsed;
+        }
+        frames_.pop_back();
+    }
+
+    QString frameName(std::size_t function) const
+    {
+        return function < program_.functions.size() ? QString::fromStdString(program_.functions[function].name) :
+            QStringLiteral("On Application Start");
+    }
+
+    void sendProfile() const
+    {
+        QJsonArray rows;
+        for (std::size_t i = 0; i < timings_.size(); ++i) {
+            const auto& timing = timings_[i];
+            if (timing.calls != 0)
+                rows.push_back(QJsonObject{{"name", frameName(i)}, {"calls", timing.calls},
+                    {"total", qint64(timing.total.count())}, {"self", qint64(timing.self.count())}});
+        }
+        send({{"event", "profile"}, {"rows", rows}});
+    }
 
     void readLine(FlowValue* value, int* eof)
     {
@@ -218,9 +270,7 @@ private:
 
     QJsonObject snapshot(const Frame& frame) const
     {
-        const auto name = frame.function < program_.functions.size() ?
-            QString::fromStdString(program_.functions[frame.function].name) : QStringLiteral("On Application Start");
-        QJsonObject result{{"name", name}};
+        QJsonObject result{{"name", frameName(frame.function)}};
         if (!frame.point)
             return result;
         const auto& point = program_.debugPoints[*frame.point];
@@ -241,6 +291,7 @@ private:
 
     const Program& program_;
     std::vector<Frame> frames_;
+    std::vector<Timing> timings_;
     std::mutex mutex_;
     std::condition_variable changed_;
     QSet<QString> breakpoints_;

@@ -147,6 +147,11 @@ struct CollectionTypeName {
     std::string_view element;
 };
 
+struct OutcomeTypeName {
+    std::string_view value;
+    std::string_view error;
+};
+
 struct CollectionUpdate {
     CollectionOperation operation;
     std::string collection;
@@ -162,7 +167,7 @@ struct ForEach {
     bool operator==(const ForEach&) const = default;
 };
 
-enum class SheetKind { Flow, Types };
+enum class SheetKind { Flow, Types, Module };
 
 using BlockContent = std::variant<Comment, Global, ApplicationStart, ConsolePrint, Compare, SetGlobal,
     Local, SetVariable, Repeat, While, Group, LoopControl, Record, Routine, Invoke, Return, Enum, CollectionUpdate, ForEach, ElseIf, Else, ForRange>;
@@ -172,6 +177,11 @@ struct Block {
     BlockContent content;
     std::vector<Block> children;
     std::vector<Block> conditions;
+    bool exported = false;
+    bool disabled = false;
+    bool inverted = false;
+    std::string description;
+    std::string notes;
     bool operator==(const Block&) const = default;
 };
 
@@ -179,6 +189,9 @@ struct Document {
     std::string id;
     std::vector<Block> blocks;
     SheetKind kind = SheetKind::Flow;
+    std::string module;
+    std::vector<std::string> imports;
+    std::vector<std::string> importedModules;
     bool operator==(const Document&) const = default;
 };
 
@@ -186,6 +199,8 @@ struct Project {
     std::string id;
     std::string name;
     std::vector<std::string> sheets;
+    std::vector<std::string> imports;
+    std::vector<std::string> assets;
     bool operator==(const Project&) const = default;
 };
 
@@ -199,12 +214,17 @@ bool isEvent(const Block& block);
 bool isAction(const Block& block);
 bool isNested(const Block& block);
 std::optional<CollectionTypeName> collectionTypeName(std::string_view name);
+std::optional<OutcomeTypeName> outcomeTypeName(std::string_view name);
 std::string_view collectionName(CollectionKind kind);
 std::string_view collectionOperationName(CollectionOperation operation);
 bool supportsCollectionOperation(CollectionKind kind, CollectionOperation operation);
 bool collectionUsesValue(CollectionOperation operation);
 std::optional<SheetKind> sheetKind(std::string_view filename);
 std::string_view sheetExtension(SheetKind kind);
+bool canExport(const Block& block);
+bool canDisable(const Block& block);
+bool canInvert(const Block& block);
+bool importsModule(const Document& document, std::string_view name);
 
 enum class Placement { Before, After, Inside, InsideEnd };
 std::expected<Document, std::string> insertBlock(Document document, Block block, bool condition,

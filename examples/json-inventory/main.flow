@@ -41,247 +41,212 @@
                     "initializer": "10"
                 },
                 {
+                    "id": "loaded",
+                    "kind": "local",
+                    "name": "loaded",
+                    "type": "Result<List<json>, string>",
+                    "initializer": "Inventory.LoadItems(source)"
+                },
+                {
                     "id": "file-found",
                     "kind": "compare",
-                    "left": "File.Exists(source)",
+                    "left": "loaded.IsOk",
                     "operator": "==",
                     "right": "true",
                     "actions": [
                         {
-                            "id": "document",
+                            "id": "entries",
                             "kind": "local",
-                            "name": "document",
-                            "type": "json",
-                            "initializer": "Json.Parse(File.ReadText(source))"
+                            "name": "entries",
+                            "type": "List<json>",
+                            "initializer": "loaded.Value"
                         },
                         {
-                            "id": "sourceItems",
+                            "id": "report",
                             "kind": "local",
-                            "name": "sourceItems",
-                            "type": "json",
-                            "initializer": "Json.Get(document, \"items\")"
+                            "name": "report",
+                            "type": "string",
+                            "initializer": "\"Inventory restock report\\n\""
                         },
                         {
-                            "id": "valid-source",
-                            "kind": "compare",
-                            "left": "Json.IsArray(sourceItems)",
-                            "operator": "==",
-                            "right": "true",
+                            "id": "onWatch",
+                            "kind": "local",
+                            "name": "onWatch",
+                            "type": "i64",
+                            "initializer": "0"
+                        },
+                        {
+                            "id": "stocked",
+                            "kind": "local",
+                            "name": "stocked",
+                            "type": "i64",
+                            "initializer": "0"
+                        },
+                        {
+                            "id": "skipped",
+                            "kind": "local",
+                            "name": "skipped",
+                            "type": "i64",
+                            "initializer": "0"
+                        },
+                        {
+                            "id": "written",
+                            "kind": "local",
+                            "name": "written",
+                            "type": "bool",
+                            "initializer": "false"
+                        },
+                        {
+                            "id": "inventory-loop",
+                            "kind": "forEach",
+                            "collection": "entries",
+                            "item": "entry",
+                            "index": "row",
                             "actions": [
                                 {
-                                    "id": "entries",
+                                    "id": "label",
                                     "kind": "local",
-                                    "name": "entries",
-                                    "type": "List<json>",
-                                    "initializer": "Json.Items(sourceItems)"
+                                    "name": "label",
+                                    "type": "Optional<string>",
+                                    "initializer": "Inventory.ReadName(entry)"
                                 },
                                 {
-                                    "id": "report",
+                                    "id": "quantity",
                                     "kind": "local",
-                                    "name": "report",
-                                    "type": "string",
-                                    "initializer": "\"Inventory restock report\\n\""
+                                    "name": "quantity",
+                                    "type": "Result<i64, string>",
+                                    "initializer": "Inventory.ReadQuantity(entry)"
                                 },
                                 {
-                                    "id": "onWatch",
-                                    "kind": "local",
-                                    "name": "onWatch",
-                                    "type": "i64",
-                                    "initializer": "0"
-                                },
-                                {
-                                    "id": "stocked",
-                                    "kind": "local",
-                                    "name": "stocked",
-                                    "type": "i64",
-                                    "initializer": "0"
-                                },
-                                {
-                                    "id": "skipped",
-                                    "kind": "local",
-                                    "name": "skipped",
-                                    "type": "i64",
-                                    "initializer": "0"
-                                },
-                                {
-                                    "id": "written",
-                                    "kind": "local",
-                                    "name": "written",
-                                    "type": "bool",
-                                    "initializer": "false"
-                                },
-                                {
-                                    "id": "inventory-loop",
-                                    "kind": "forEach",
-                                    "collection": "entries",
-                                    "item": "entry",
-                                    "index": "row",
+                                    "id": "valid-row",
+                                    "kind": "compare",
+                                    "left": "label.HasValue",
+                                    "operator": "==",
+                                    "right": "true",
                                     "actions": [
                                         {
-                                            "id": "label",
-                                            "kind": "local",
-                                            "name": "label",
-                                            "type": "json",
-                                            "initializer": "Json.Get(entry, \"name\")"
-                                        },
-                                        {
-                                            "id": "quantity",
-                                            "kind": "local",
-                                            "name": "quantity",
-                                            "type": "json",
-                                            "initializer": "Json.Get(entry, \"quantity\")"
-                                        },
-                                        {
-                                            "id": "valid-row",
+                                            "id": "needs-restock",
                                             "kind": "compare",
-                                            "left": "Json.IsString(label)",
-                                            "operator": "==",
-                                            "right": "true",
+                                            "left": "quantity.Value",
+                                            "operator": "<=",
+                                            "right": "lowLimit",
                                             "actions": [
                                                 {
-                                                    "id": "needs-restock",
-                                                    "kind": "compare",
-                                                    "left": "Json.Integer(quantity)",
-                                                    "operator": "<=",
-                                                    "right": "lowLimit",
-                                                    "actions": [
-                                                        {
-                                                            "id": "append-row",
-                                                            "kind": "setVariable",
-                                                            "target": "report",
-                                                            "operation": "set",
-                                                            "value": "Text.Concat(report, FormatRestockLine(Json.String(label), Json.Integer(quantity)))"
-                                                        }
-                                                    ]
-                                                },
-                                                {
-                                                    "id": "in-range",
-                                                    "kind": "elseIf",
-                                                    "test": "Json.Integer(quantity) <= watchLimit",
-                                                    "actions": [
-                                                        {
-                                                            "id": "count-watch",
-                                                            "kind": "setVariable",
-                                                            "target": "onWatch",
-                                                            "operation": "increase",
-                                                            "value": "1"
-                                                        }
-                                                    ]
-                                                },
-                                                {
-                                                    "id": "well-stocked",
-                                                    "kind": "else",
-                                                    "actions": [
-                                                        {
-                                                            "id": "count-stocked",
-                                                            "kind": "setVariable",
-                                                            "target": "stocked",
-                                                            "operation": "increase",
-                                                            "value": "1"
-                                                        }
-                                                    ]
-                                                }
-                                            ],
-                                            "conditions": [
-                                                {
-                                                    "id": "quantity-is-int",
-                                                    "kind": "compare",
-                                                    "left": "Json.IsInteger(quantity)",
-                                                    "operator": "==",
-                                                    "right": "true",
-                                                    "actions": []
-                                                },
-                                                {
-                                                    "id": "quantity-in-range",
-                                                    "kind": "compare",
-                                                    "left": "Json.Integer(quantity)",
-                                                    "operator": ">=",
-                                                    "right": "0",
-                                                    "actions": []
+                                                    "id": "append-row",
+                                                    "kind": "setVariable",
+                                                    "target": "report",
+                                                    "operation": "set",
+                                                    "value": "Text.Concat(report, FormatRestockLine(label.Value, quantity.Value))"
                                                 }
                                             ]
                                         },
                                         {
-                                            "id": "invalid-row",
+                                            "id": "in-range",
+                                            "kind": "elseIf",
+                                            "test": "quantity.Value <= watchLimit",
+                                            "actions": [
+                                                {
+                                                    "id": "count-watch",
+                                                    "kind": "setVariable",
+                                                    "target": "onWatch",
+                                                    "operation": "increase",
+                                                    "value": "1"
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            "id": "well-stocked",
                                             "kind": "else",
                                             "actions": [
                                                 {
-                                                    "id": "count-skipped",
+                                                    "id": "count-stocked",
                                                     "kind": "setVariable",
-                                                    "target": "skipped",
+                                                    "target": "stocked",
                                                     "operation": "increase",
                                                     "value": "1"
                                                 }
                                             ]
                                         }
-                                    ]
-                                },
-                                {
-                                    "id": "watch-total",
-                                    "kind": "setVariable",
-                                    "target": "report",
-                                    "operation": "set",
-                                    "value": "Text.Concat(report, Text.Concat(\"On watch: \", Text.Concat(Text.FromInteger(onWatch), \"\\n\")))"
-                                },
-                                {
-                                    "id": "stocked-total",
-                                    "kind": "setVariable",
-                                    "target": "report",
-                                    "operation": "set",
-                                    "value": "Text.Concat(report, Text.Concat(\"Well stocked: \", Text.Concat(Text.FromInteger(stocked), \"\\n\")))"
-                                },
-                                {
-                                    "id": "invalid-total",
-                                    "kind": "setVariable",
-                                    "target": "report",
-                                    "operation": "set",
-                                    "value": "Text.Concat(report, Text.Concat(\"Skipped rows: \", Text.Concat(Text.FromInteger(skipped), \"\\n\")))"
-                                },
-                                {
-                                    "id": "write",
-                                    "kind": "invoke",
-                                    "target": "File.WriteText",
-                                    "arguments": [
-                                        "destination",
-                                        "report"
                                     ],
-                                    "destination": "written"
-                                },
-                                {
-                                    "id": "write-ok",
-                                    "kind": "compare",
-                                    "left": "written",
-                                    "operator": "==",
-                                    "right": "true",
-                                    "actions": [
+                                    "conditions": [
                                         {
-                                            "id": "done",
-                                            "kind": "consolePrint",
-                                            "argument": "Text.Concat(\"Wrote \", Path.FileName(destination))"
+                                            "id": "quantity-is-int",
+                                            "kind": "compare",
+                                            "left": "quantity.IsOk",
+                                            "operator": "==",
+                                            "right": "true",
+                                            "actions": []
                                         }
                                     ]
                                 },
                                 {
-                                    "id": "write-failed",
+                                    "id": "invalid-row",
                                     "kind": "else",
                                     "actions": [
                                         {
-                                            "id": "write-error",
-                                            "kind": "consolePrint",
-                                            "argument": "\"Could not write the report.\""
+                                            "id": "count-skipped",
+                                            "kind": "setVariable",
+                                            "target": "skipped",
+                                            "operation": "increase",
+                                            "value": "1"
                                         }
                                     ]
                                 }
                             ]
                         },
                         {
-                            "id": "invalid-source",
+                            "id": "watch-total",
+                            "kind": "setVariable",
+                            "target": "report",
+                            "operation": "set",
+                            "value": "Text.Concat(report, Text.Concat(\"On watch: \", Text.Concat(Text.FromInteger(onWatch), \"\\n\")))"
+                        },
+                        {
+                            "id": "stocked-total",
+                            "kind": "setVariable",
+                            "target": "report",
+                            "operation": "set",
+                            "value": "Text.Concat(report, Text.Concat(\"Well stocked: \", Text.Concat(Text.FromInteger(stocked), \"\\n\")))"
+                        },
+                        {
+                            "id": "invalid-total",
+                            "kind": "setVariable",
+                            "target": "report",
+                            "operation": "set",
+                            "value": "Text.Concat(report, Text.Concat(\"Skipped rows: \", Text.Concat(Text.FromInteger(skipped), \"\\n\")))"
+                        },
+                        {
+                            "id": "write",
+                            "kind": "invoke",
+                            "target": "File.WriteText",
+                            "arguments": [
+                                "destination",
+                                "report"
+                            ],
+                            "destination": "written"
+                        },
+                        {
+                            "id": "write-ok",
+                            "kind": "compare",
+                            "left": "written",
+                            "operator": "==",
+                            "right": "true",
+                            "actions": [
+                                {
+                                    "id": "done",
+                                    "kind": "consolePrint",
+                                    "argument": "Text.Concat(\"Wrote \", Path.FileName(destination))"
+                                }
+                            ]
+                        },
+                        {
+                            "id": "write-failed",
                             "kind": "else",
                             "actions": [
                                 {
-                                    "id": "invalid-input",
+                                    "id": "write-error",
                                     "kind": "consolePrint",
-                                    "argument": "\"Inventory must contain an items array.\""
+                                    "argument": "\"Could not write the report.\""
                                 }
                             ]
                         }
@@ -294,7 +259,7 @@
                         {
                             "id": "missing-input",
                             "kind": "consolePrint",
-                            "argument": "\"inventory.json was not found.\""
+                            "argument": "loaded.Error"
                         }
                     ]
                 }

@@ -37,6 +37,7 @@ struct RuntimeSymbols {
     decltype(&flow_standard_call) standard_call;
     decltype(&flow_range_step_error) range_step_error;
     decltype(&flow_console_part) console_part;
+    decltype(&flow_outcome_error) outcome_error;
 };
 
 struct DebugHooks {

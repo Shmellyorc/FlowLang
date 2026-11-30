@@ -17,7 +17,7 @@ enum class BlockKind {
     Comment, Global, Start, Print, SubEvent, SetGlobal, Condition, Local, Set, Increase, Decrease,
     Multiply, Divide, Toggle, Reset, Repeat, While, Break, Continue, Group, Struct, ValueStruct,
     Function, Method, Return, Enum, Array, List, Dictionary, ForEach, AppendItem, SetItem, RemoveItem, ClearCollection,
-    ElseIf, Else, For, Stack, Queue, Push, Pop, Enqueue, Dequeue
+    ElseIf, Else, For, Stack, Queue, Push, Pop, Enqueue, Dequeue, Optional, Result, HasValue, IsOk
 };
 
 struct LibraryBlock {
@@ -44,13 +44,21 @@ struct LibraryEntry {
 struct Callable {
     std::string target;
     Routine signature;
+    std::string documentId;
+    std::string blockId;
+};
+
+struct RoutineDeclaration {
+    Routine signature;
+    std::string documentId;
+    std::string blockId;
 };
 
 struct SheetSymbols {
     std::vector<Parameter> variables;
     std::vector<Record> records;
     std::vector<Enum> enums;
-    std::vector<Routine> routines;
+    std::vector<RoutineDeclaration> routines;
     bool inLoop = false;
     bool inRoutine = false;
 };

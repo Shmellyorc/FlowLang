@@ -31,6 +31,20 @@ std::optional<Opcode> binaryOpcode(std::string_view op)
     return std::nullopt;
 }
 
+std::string qualified(std::string_view module, std::string_view name)
+{
+    return module.empty() ? std::string(name) : std::string(module) + "." + std::string(name);
+}
+
+std::string staticName(const Syntax& syntax)
+{
+    if (syntax.kind == SyntaxKind::Name)
+        return syntax.text;
+    if (syntax.kind == SyntaxKind::Member && syntax.children.front().kind == SyntaxKind::Name)
+        return qualified(syntax.children.front().text, syntax.text);
+    return {};
+}
+
 bool equality(Opcode op)
 {
     return op == Opcode::Equal || op == Opcode::NotEqual;
@@ -70,7 +84,7 @@ private:
 
     struct Definition {
         const Block* block;
-        std::string document;
+        const Document& source;
     };
 
     struct Frame {
@@ -109,16 +123,31 @@ private:
     std::expected<void, Diagnostic> registerTypes(const std::vector<Definition>& records, const std::vector<Definition>& enums,
                                                   const std::vector<Definition>& routines);
     bool recursiveLayout(std::size_t index, std::vector<int>& states) const;
+    std::string visibleName(std::string_view name) const;
 
     Program program_;
-    Symbols symbols_;
+    std::map<std::string, Symbols, std::less<>> globals_;
     std::map<std::string, std::size_t, std::less<>> records_;
     std::map<std::string, std::size_t, std::less<>> enums_;
     std::map<std::pair<std::string, std::string>, std::size_t> routines_;
-    ValueType jsonItemsType_;
+    std::set<std::string, std::less<>> exports_;
+    const Document* current_ = nullptr;
+    std::map<FlowBuiltin, ValueType> builtinResults_;
     bool initializingGlobals_ = true;
     bool debug_ = false;
 };
+
+std::string Analyzer::visibleName(std::string_view name) const
+{
+    const auto separator = name.find('.');
+    if (separator == name.npos)
+        return qualified(current_ ? current_->module : std::string_view{}, name);
+    const auto module = name.substr(0, separator);
+    if (current_ && (module == current_->module ||
+        (importsModule(*current_, module) && exports_.contains(name))))
+        return std::string(name);
+    return {};
+}
 
 std::expected<ValueType, std::string> Analyzer::resolveType(const DeclaredType& name, bool allowVoid, int depth)
 {
@@ -127,16 +156,45 @@ std::expected<ValueType, std::string> Analyzer::resolveType(const DeclaredType& 
             return ValueType{*builtin};
         return std::unexpected("This declaration requires a value type.");
     }
-    if (const auto found = records_.find(typeName(name)); found != records_.end())
+    const auto declaration = visibleName(typeName(name));
+    if (const auto found = records_.find(declaration); found != records_.end())
         return ValueType::indexed(ValueKind::Record, found->second);
-    if (const auto found = enums_.find(typeName(name)); found != enums_.end())
+    if (const auto found = enums_.find(declaration); found != enums_.end())
         return ValueType::indexed(ValueKind::Enum, found->second);
+    const auto resolveItem = [&](std::string_view item) {
+        const auto builtin = builtinType(item);
+        return resolveType(builtin ? DeclaredType(*builtin) : DeclaredType(std::string(item)), false, depth + 1);
+    };
+    if (const auto outcome = outcomeTypeName(typeName(name))) {
+        if (depth >= 32)
+            return std::unexpected("Value types are nested too deeply.");
+        auto value = resolveItem(outcome->value);
+        if (!value)
+            return value;
+        std::vector<ValueType> fields{Type::Boolean, *value};
+        std::vector<std::string> names{outcome->error.empty() ? "HasValue" : "IsOk", "Value"};
+        std::string label = "Optional<" + nameOf(*value) + ">";
+        if (!outcome->error.empty()) {
+            auto error = resolveItem(outcome->error);
+            if (!error)
+                return error;
+            fields.push_back(*error);
+            names.emplace_back("Error");
+            label = "Result<" + nameOf(*value) + ", " + nameOf(*error) + ">";
+        }
+        const auto found = std::ranges::find_if(program_.records, [&](const RecordType& record) {
+            return record.outcome && record.fields == fields;
+        });
+        if (found != program_.records.end())
+            return ValueType::indexed(ValueKind::Record, std::size_t(found - program_.records.begin()));
+        const auto index = program_.records.size();
+        program_.records.push_back({std::move(label), true, std::move(names), std::move(fields), true});
+        return ValueType::indexed(ValueKind::Record, index);
+    }
     if (const auto collection = collectionTypeName(typeName(name))) {
         if (depth >= 32)
             return std::unexpected("Collection types are nested too deeply.");
-        const auto builtin = builtinType(collection->element);
-        DeclaredType itemName = builtin ? DeclaredType(*builtin) : DeclaredType(std::string(collection->element));
-        auto item = resolveType(itemName, false, depth + 1);
+        auto item = resolveItem(collection->element);
         if (!item)
             return item;
         const ResolvedCollection type{collection->kind, *item};
@@ -175,6 +233,8 @@ std::optional<std::size_t> Analyzer::checkpoint(const SourceLocation& location, 
             return;
         const auto& record = program_.records[address.type.index];
         for (std::size_t i = 0; i < record.fields.size(); ++i) {
+            if (record.outcome && i != 0)
+                break;
             auto field = address;
             field.type = record.fields[i];
             field.fields.push_back(i);
@@ -254,12 +314,13 @@ Analyzer::Value Analyzer::resolve(const Syntax& expression, const Symbols& symbo
         return binary(*binaryOpcode(expression.text), expression.children[0], expression.children[1], symbols, expected);
     case SyntaxKind::Member: {
         const auto& prefix = expression.children.front();
-        if (prefix.kind == SyntaxKind::Name && !symbols.contains(prefix.text)) {
-            if (const auto found = enums_.find(prefix.text); found != enums_.end()) {
+        const auto prefixName = staticName(prefix);
+        if (!prefixName.empty() && !symbols.contains(prefixName.substr(0, prefixName.find('.')))) {
+            if (const auto found = enums_.find(visibleName(prefixName)); found != enums_.end()) {
                 const auto& names = program_.enums[found->second].members;
                 const auto item = std::ranges::find(names, expression.text);
                 if (item == names.end())
-                    return std::unexpected("Unknown member '" + expression.text + "' on " + prefix.text + ".");
+                    return std::unexpected("Unknown member '" + expression.text + "' on " + prefixName + ".");
                 return Expression{ValueType::indexed(ValueKind::Enum, found->second), std::uint64_t(item - names.begin())};
             }
         }
@@ -384,21 +445,41 @@ Analyzer::Value Analyzer::call(const Syntax& expression, const Symbols& symbols,
             auto values = arguments(types);
             if (!values)
                 return std::unexpected(std::move(values.error()));
-            const auto type = builtinType(builtin->result);
-            return operation(type ? ValueType{*type} : jsonItemsType_, Opcode::StandardCall,
+            return operation(builtinResults_.at(builtin->id), Opcode::StandardCall,
                              std::move(*values), builtin->id);
         }
     }
-    if (!actionArguments && target.kind == SyntaxKind::Name) {
-        if (target.text == "Array" || target.text == "List" || target.text == "Dictionary" ||
-            target.text == "Stack" || target.text == "Queue")
-            return collectionCreate(expression, symbols, expected);
-        if (const auto record = records_.find(target.text); record != records_.end()) {
+    const auto targetName = staticName(target);
+    const bool moduleTarget = target.kind == SyntaxKind::Member && target.children.front().kind == SyntaxKind::Name &&
+        !symbols.contains(target.children.front().text) && current_ &&
+        (current_->module == target.children.front().text || importsModule(*current_, target.children.front().text));
+    if (!actionArguments && (target.kind == SyntaxKind::Name || moduleTarget)) {
+        if (const auto record = records_.find(visibleName(targetName)); record != records_.end()) {
             auto values = arguments(program_.records[record->second].fields);
             if (!values)
                 return std::unexpected(std::move(values.error()));
             return operation(ValueType::indexed(ValueKind::Record, record->second), Opcode::Construct, std::move(*values), record->second);
         }
+    }
+    if (!actionArguments && target.kind == SyntaxKind::Name) {
+        if (target.text == "Some" || target.text == "None" || target.text == "Ok" || target.text == "Err") {
+            if (!expected || !expected->isRecord() || !program_.records[expected->index].outcome)
+                return std::unexpected("Give this constructor a declared Optional or Result type.");
+            const auto& fields = program_.records[expected->index].fields;
+            const bool optional = fields.size() == 2;
+            const bool isOptionalConstructor = target.text == "Some" || target.text == "None";
+            if (optional != isOptionalConstructor)
+                return std::unexpected("Some and None construct Optional. Ok and Err construct Result.");
+            const std::size_t index = target.text == "None" ? 0 : target.text == "Err" ? 2 : 1;
+            const auto types = index == 0 ? std::span<const ValueType>{} : std::span(fields).subspan(index, 1);
+            auto values = arguments(types);
+            if (!values)
+                return std::unexpected(std::move(values.error()));
+            return operation(*expected, Opcode::Outcome, std::move(*values), index);
+        }
+        if (target.text == "Array" || target.text == "List" || target.text == "Dictionary" ||
+            target.text == "Stack" || target.text == "Queue")
+            return collectionCreate(expression, symbols, expected);
         if (const auto type = builtinType(target.text); type && isNumeric(*type)) {
             if (count != 1)
                 return std::unexpected("Numeric conversion requires one argument.");
@@ -428,7 +509,7 @@ Analyzer::Value Analyzer::call(const Syntax& expression, const Symbols& symbols,
     }
     std::string owner;
     std::optional<Expression> receiver;
-    if (target.kind == SyntaxKind::Member) {
+    if (target.kind == SyntaxKind::Member && !moduleTarget) {
         auto value = resolve(target.children.front(), symbols);
         if (!value)
             return value;
@@ -456,14 +537,16 @@ Analyzer::Value Analyzer::call(const Syntax& expression, const Symbols& symbols,
             return std::unexpected("An instance method requires a struct value.");
         owner = nameOf(value->type);
         receiver = std::move(*value);
-    } else if (target.kind != SyntaxKind::Name) {
+    } else if (target.kind != SyntaxKind::Name && !moduleTarget) {
         return std::unexpected("Expected a function or instance method name.");
     }
     if (initializingGlobals_)
         return std::unexpected("Global initializers can call constructors and built-in expressions.");
-    const auto routine = routines_.find({owner, target.text});
+    if (!owner.empty() && owner.find('.') != owner.npos && visibleName(owner).empty())
+        return std::unexpected("The receiver type '" + owner + "' is private or its module is unavailable.");
+    const auto routine = routines_.find({owner, receiver ? target.text : visibleName(targetName)});
     if (routine == routines_.end())
-        return std::unexpected("Unknown callable '" + target.text + "'.");
+        return std::unexpected("Unknown or private callable '" + (targetName.empty() ? target.text : targetName) + "'.");
     const auto& signature = program_.functions[routine->second];
     auto values = arguments(std::span(signature.parameters).subspan(receiver.has_value() ? 1 : 0));
     if (!values)
@@ -488,9 +571,11 @@ std::expected<Symbol, std::string> Analyzer::address(const Syntax& expression, c
     auto field = fieldIndex(parent->address.type, expression.text);
     if (!field)
         return std::unexpected(std::move(field.error()));
-    parent->address.type = program_.records[parent->address.type.index].fields[*field];
+    const auto& record = program_.records[parent->address.type.index];
+    parent->address.type = record.fields[*field];
     parent->address.fields.push_back(*field);
-    parent->writable = parent->writableFields;
+    parent->writable = parent->writableFields && !record.outcome;
+    parent->writableFields = parent->writable;
     return parent;
 }
 
@@ -565,7 +650,8 @@ std::expected<Statements, Diagnostic> Analyzer::body(const std::vector<Block>& b
     for (std::size_t row = 0; row < blocks.size(); ++row) {
         const auto& block = blocks[row];
         const SourceLocation location{document, block.id};
-        if (std::holds_alternative<Comment>(block.content))
+        if (std::holds_alternative<Comment>(block.content) ||
+            (block.disabled && !std::holds_alternative<Compare>(block.content)))
             continue;
         const auto point = isAction(block) ? checkpoint(location, symbols) : std::nullopt;
         if (const auto* local = std::get_if<Local>(&block.content)) {
@@ -587,8 +673,9 @@ std::expected<Statements, Diagnostic> Analyzer::body(const std::vector<Block>& b
                 return std::unexpected(Diagnostic{"FL009", value ? "Console.Print requires a value." : value.error(), location});
             result.push_back({std::move(*value), {}});
         } else if (const auto* legacy = std::get_if<SetGlobal>(&block.content)) {
-            const auto global = symbols_.find(legacy->name);
-            if (global == symbols_.end())
+            const auto& globals = globals_.at(current_->module);
+            const auto global = globals.find(legacy->name);
+            if (global == globals.end())
                 return std::unexpected(Diagnostic{"FL010", "Unknown global '" + legacy->name + "'.", location});
             auto value = read(legacy->value, symbols, global->second.address.type);
             if (!value)
@@ -674,9 +761,16 @@ std::expected<Statements, Diagnostic> Analyzer::body(const std::vector<Block>& b
 std::expected<Statements, Diagnostic> Analyzer::event(const Block& block, const std::string& document,
                                                       Symbols symbols, Frame frame)
 {
+    if (block.disabled) {
+        if (std::holds_alternative<Compare>(block.content) || std::holds_alternative<ElseIf>(block.content))
+            return Statements{Statement{Branch{Expression{Type::Boolean, false}}, {}}};
+        return Statements{};
+    }
     const auto point = checkpoint({document, block.id}, symbols);
     std::vector<Expression> conditions;
     const auto add = [&](const Block& source) -> std::expected<void, Diagnostic> {
+        if (source.disabled)
+            return {};
         const auto& condition = std::get<Compare>(source.content);
         const SourceLocation location{document, source.id};
         auto left = parseExpression(condition.left);
@@ -686,6 +780,8 @@ std::expected<Statements, Diagnostic> Analyzer::event(const Block& block, const 
         auto expression = binary(comparisonOpcode(condition.operation), *left, *right, symbols);
         if (!expression)
             return std::unexpected(Diagnostic{"FL014", std::move(expression.error()), location});
+        if (source.inverted)
+            *expression = operation(Type::Boolean, Opcode::Not, {std::move(*expression)});
         if (&source != &block)
             expression->debugPoint = checkpoint(location, symbols);
         conditions.push_back(std::move(*expression));
@@ -702,6 +798,8 @@ std::expected<Statements, Diagnostic> Analyzer::event(const Block& block, const 
         auto test = read(alternative->test, symbols, Type::Boolean);
         if (!test)
             return std::unexpected(Diagnostic{"FL014", std::move(test.error()), {document, block.id}});
+        if (block.inverted)
+            *test = operation(Type::Boolean, Opcode::Not, {std::move(*test)});
         conditions.insert(conditions.begin(), std::move(*test));
     }
     std::optional<Loop> loop;
@@ -719,6 +817,8 @@ std::expected<Statements, Diagnostic> Analyzer::event(const Block& block, const 
         auto check = read(whileLoop->test, symbols, Type::Boolean);
         if (!check)
             return std::unexpected(Diagnostic{"FL016", std::move(check.error()), {document, block.id}});
+        if (block.inverted)
+            *check = operation(Type::Boolean, Opcode::Not, {std::move(*check)});
         loop = Loop{std::move(*check), {}, point};
     }
     if (const auto* counted = std::get_if<ForRange>(&block.content)) {
@@ -803,17 +903,19 @@ std::expected<void, Diagnostic> Analyzer::registerTypes(const std::vector<Defini
 {
     for (const auto& definition : records) {
         const auto& record = std::get<Record>(definition.block->content);
+        const auto name = qualified(definition.source.module, record.name);
         if (!validIdentifier(record.name) || builtinType(record.name) || record.name == "clamp" || record.name == "Array" || record.name == "List" || record.name == "Dictionary" ||
             record.name == "Stack" || record.name == "Queue" ||
-            !records_.emplace(record.name, program_.records.size()).second)
-            return std::unexpected(Diagnostic{"FL019", "Enter a distinct struct type name.", {definition.document, definition.block->id}});
-        program_.records.push_back({record.name, record.byValue, {}, {}});
+            !records_.emplace(name, program_.records.size()).second)
+            return std::unexpected(Diagnostic{"FL019", "Enter a distinct struct type name.", {definition.source.id, definition.block->id}});
+        program_.records.push_back({name, record.byValue, {}, {}});
     }
     for (const auto& definition : enums) {
         const auto& declaration = std::get<Enum>(definition.block->content);
-        const SourceLocation location{definition.document, definition.block->id};
-        if (!validIdentifier(declaration.name) || builtinType(declaration.name) || records_.contains(declaration.name) ||
-            !enums_.emplace(declaration.name, program_.enums.size()).second)
+        const SourceLocation location{definition.source.id, definition.block->id};
+        const auto name = qualified(definition.source.module, declaration.name);
+        if (!validIdentifier(declaration.name) || builtinType(declaration.name) || records_.contains(name) ||
+            !enums_.emplace(name, program_.enums.size()).second)
             return std::unexpected(Diagnostic{"FL022", "Enter a distinct enum type name.", location});
         std::set<std::string> members;
         if (declaration.members.empty())
@@ -821,42 +923,46 @@ std::expected<void, Diagnostic> Analyzer::registerTypes(const std::vector<Defini
         for (const auto& member : declaration.members)
             if (!validIdentifier(member) || !members.insert(member).second)
                 return std::unexpected(Diagnostic{"FL022", "Enter distinct enum member names.", location});
-        program_.enums.push_back(declaration);
+        program_.enums.push_back({name, declaration.members});
     }
     for (std::size_t i = 0; i < records.size(); ++i) {
         const auto& definition = records[i];
-        auto& type = program_.records[i];
+        current_ = &definition.source;
         for (const auto& field : std::get<Record>(definition.block->content).fields) {
             auto value = resolveType(field.type);
+            auto& type = program_.records[i];
             if (!value || !validIdentifier(field.name) || std::ranges::find(type.names, field.name) != type.names.end())
                 return std::unexpected(Diagnostic{"FL019", value ? "Enter distinct field names." : value.error(),
-                    {definition.document, definition.block->id}});
+                    {definition.source.id, definition.block->id}});
             type.names.push_back(field.name);
             type.fields.push_back(*value);
         }
     }
-    std::vector<int> layouts(records.size());
+    std::vector<int> layouts(program_.records.size());
     for (std::size_t i = 0; i < records.size(); ++i)
         if (recursiveLayout(i, layouts))
             return std::unexpected(Diagnostic{"FL019", "Value struct fields cannot contain a recursive inline layout.",
-                {records[i].document, records[i].block->id}});
+                {records[i].source.id, records[i].block->id}});
     for (const auto& definition : routines) {
+        current_ = &definition.source;
         const auto& routine = std::get<Routine>(definition.block->content);
-        const SourceLocation location{definition.document, definition.block->id};
+        const SourceLocation location{definition.source.id, definition.block->id};
+        const auto ownerName = routine.owner.empty() ? std::string{} : qualified(current_->module, routine.owner);
+        const auto name = routine.owner.empty() ? qualified(current_->module, routine.name) : routine.name;
         if (!validIdentifier(routine.name) ||
-            (routine.owner.empty() && (builtinType(routine.name) || records_.contains(routine.name) || enums_.contains(routine.name) || routine.name == "clamp" ||
+            (routine.owner.empty() && (builtinType(routine.name) || records_.contains(name) || enums_.contains(name) || routine.name == "clamp" ||
                                       routine.name == "Array" || routine.name == "List" || routine.name == "Dictionary" ||
                                       routine.name == "Stack" || routine.name == "Queue")) ||
-            !routines_.emplace(std::pair{routine.owner, routine.name}, program_.functions.size()).second)
+            !routines_.emplace(std::pair{ownerName, name}, program_.functions.size()).second)
             return std::unexpected(Diagnostic{"FL020", "Enter a distinct function or method name.", location});
         Function function;
-        function.name = routine.owner.empty() ? routine.name : routine.owner + "." + routine.name;
+        function.name = qualified(ownerName, name);
         auto result = resolveType(routine.result, true);
         if (!result)
             return std::unexpected(Diagnostic{"FL020", std::move(result.error()), location});
         function.result = *result;
         if (!routine.owner.empty()) {
-            const auto owner = records_.find(routine.owner);
+            const auto owner = records_.find(ownerName);
             if (owner == records_.end())
                 return std::unexpected(Diagnostic{"FL020", "Choose a struct for the method.", location});
             function.parameters.push_back(ValueType::indexed(ValueKind::Record, owner->second));
@@ -877,57 +983,78 @@ std::expected<void, Diagnostic> Analyzer::registerTypes(const std::vector<Defini
 std::expected<Program, Diagnostic> Analyzer::run(std::span<const Document> documents, bool debug)
 {
     debug_ = debug;
-    jsonItemsType_ = *resolveType(std::string("List<json>"));
     std::set<std::string_view> ids;
     const Block* start = nullptr;
-    std::string startDocument;
+    const Document* startDocument = nullptr;
+    std::set<std::string_view> modules;
     std::vector<Definition> records, enums, routines, globals;
     for (const auto& document : documents) {
         if (auto result = validate(document); !result)
             return std::unexpected(Diagnostic{"FL001", result.error(), {document.id, {}}});
         if (!ids.insert(document.id).second)
             return std::unexpected(Diagnostic{"FL002", "Source documents must have different IDs.", {document.id, {}}});
+        if (document.kind == SheetKind::Module &&
+            (!validIdentifier(document.module) || !modules.insert(document.module).second ||
+            std::ranges::any_of(builtins, [&](const Builtin& builtin) { return builtin.name.starts_with(document.module + "."); })))
+            return std::unexpected(Diagnostic{"FL023", "Choose a unique module name distinct from standard library names.", {document.id, {}}});
+        globals_.try_emplace(document.module);
         for (const auto& block : document.blocks) {
             if (std::holds_alternative<ApplicationStart>(block.content)) {
                 if (start)
                     return std::unexpected(Diagnostic{"FL003", "The project has more than one On Application Start block.", {document.id, block.id}});
                 start = &block;
-                startDocument = document.id;
+                startDocument = &document;
             } else if (std::holds_alternative<Global>(block.content))
-                globals.push_back({&block, document.id});
+                globals.push_back({&block, document});
             else if (std::holds_alternative<Record>(block.content))
-                records.push_back({&block, document.id});
+                records.push_back({&block, document});
             else if (std::holds_alternative<Enum>(block.content))
-                enums.push_back({&block, document.id});
+                enums.push_back({&block, document});
             else if (std::holds_alternative<Routine>(block.content))
-                routines.push_back({&block, document.id});
+                routines.push_back({&block, document});
+            if (block.exported) {
+                if (const auto* routine = std::get_if<Routine>(&block.content))
+                    exports_.insert(qualified(document.module, routine->name));
+                else if (const auto* record = std::get_if<Record>(&block.content))
+                    exports_.insert(qualified(document.module, record->name));
+                else if (const auto* enumeration = std::get_if<Enum>(&block.content))
+                    exports_.insert(qualified(document.module, enumeration->name));
+            }
         }
     }
     if (auto result = registerTypes(records, enums, routines); !result)
         return std::unexpected(std::move(result.error()));
+    current_ = nullptr;
+    for (const auto& builtin : builtins) {
+        const auto type = builtinType(builtin.result);
+        builtinResults_.emplace(builtin.id, *resolveType(type ? DeclaredType(*type) : DeclaredType(std::string(builtin.result)), true));
+    }
     for (const auto& definition : globals) {
+        current_ = &definition.source;
+        auto& symbols = globals_.at(current_->module);
         const auto& global = std::get<Global>(definition.block->content);
-        const SourceLocation location{definition.document, definition.block->id};
+        const SourceLocation location{definition.source.id, definition.block->id};
         if (!validIdentifier(global.name) || global.name == "self")
             return std::unexpected(Diagnostic{"FL004", "Enter a valid global variable name.", location});
-        if (symbols_.contains(global.name))
+        if (symbols.contains(global.name))
             return std::unexpected(Diagnostic{"FL005", "Global '" + global.name + "' is already declared.", location});
         auto type = resolveType(global.type);
         if (!type)
             return std::unexpected(Diagnostic{"FL007", std::move(type.error()), location});
-        auto value = read(global.initializer, symbols_, *type);
+        auto value = read(global.initializer, symbols, *type);
         if (!value)
             return std::unexpected(Diagnostic{"FL007", std::move(value.error()), location});
-        value->debugPoint = checkpoint(location, symbols_);
-        symbols_.emplace(global.name, Symbol{{{true, program_.globals.size()}, *type, {}}});
+        value->debugPoint = checkpoint(location, symbols);
+        symbols.emplace(global.name, Symbol{{{true, program_.globals.size()}, *type, {}}});
         program_.globals.push_back(std::move(*value));
     }
     initializingGlobals_ = false;
     for (std::size_t i = 0; i < routines.size(); ++i) {
         const auto& definition = routines[i];
+        current_ = &definition.source;
         const auto& routine = std::get<Routine>(definition.block->content);
         auto& function = program_.functions[i];
-        Symbols scope = symbols_;
+        Symbols scope = globals_.at(current_->module);
         std::size_t slot = 0;
         if (!routine.owner.empty()) {
             const auto type = function.parameters[slot];
@@ -937,17 +1064,18 @@ std::expected<Program, Diagnostic> Analyzer::run(std::span<const Document> docum
             const auto type = function.parameters[slot];
             scope.insert_or_assign(parameter.name, Symbol{{{false, slot++}, type, {}}});
         }
-        auto statements = event(*definition.block, definition.document, std::move(scope), {function.locals, function.result});
+        auto statements = event(*definition.block, current_->id, std::move(scope), {function.locals, function.result});
         if (!statements)
             return std::unexpected(std::move(statements.error()));
         if (function.result != Type::Void && !endsWithReturn(*statements))
             return std::unexpected(Diagnostic{"FL018", "This routine requires a return value on every path.",
-                {definition.document, definition.block->id}});
+                {current_->id, definition.block->id}});
         function.body = std::move(*statements);
     }
     if (!start)
         return std::unexpected(Diagnostic{"FL008", "Add an On Application Start block to the project.", {}});
-    auto statements = event(*start, startDocument, symbols_, {program_.locals, std::nullopt});
+    current_ = startDocument;
+    auto statements = event(*start, current_->id, globals_.at(current_->module), {program_.locals, std::nullopt});
     if (!statements)
         return std::unexpected(std::move(statements.error()));
     program_.body = std::move(*statements);

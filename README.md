@@ -23,7 +23,7 @@ Launch the resulting FlowLang Studio executable under `build/bin` or the macOS a
 
 ## Implementation status
 
-The first editor-to-executable workflow includes project creation and reopening, tabbed sheets, atomic saving, undo and redo, condition and action editing, themes and dock preferences, Run, Build, and native Publish. Linux x86-64 is the verified host. Linux ARM64, Windows x86-64 and ARM64, and macOS Intel and Apple Silicon are specified targets awaiting qualification.
+The editor-to-executable workflow includes project creation and reopening, tabbed sheets, atomic saving, undo and redo, condition and action editing, themes and dock preferences, Run, Build, and native Publish. Native GitHub Actions runs qualify Windows and Linux on x86-64 and ARM64, and macOS on Intel and Apple Silicon. Run the full platform workflow manually when validating a cross-platform change or a new set of downloads.
 
 The searchable Block Library groups actions and declarations by category and lists available project calls for the selected scope. Drag blocks between insertion edges to reorder them. Drop a compatible action, condition, sub-event, or comment onto an event to nest it. Undo restores the previous structure. Global declarations stay at the top of each sheet in consecutive rows.
 
@@ -63,6 +63,14 @@ Open **JSON Inventory** and set a breakpoint on **Set report** inside the low-st
 - The yellow marker shows the block about to execute. Select a **Call Stack** frame to jump to its source and inspect its **Locals and Globals**. The inventory report calls functions in **report.flow**, so stepping in also demonstrates cross-sheet navigation.
 - Add watches such as `row + 1`, `entries.Count`, or `entry.quantity`. Watches read the selected frame's snapshot and support scalar operators, struct fields, collection counts, and JSON member and index previews. They do not run functions. Caller frames show the values captured at their call site. Breakpoints and watch expressions are saved per project on this machine.
 
-Interfaces, user-defined generics, method overloading, and module sheets remain in the master specification. See [Publishing](docs/publishing.md) for the six target platforms, cross-publishing kits, and verification.
+The **Watch** dock can stay open next to Output, Problems, Debugger, or Profiler. **Application → Profile Run** reports each executed routine's call count and elapsed time, including self time with its callees subtracted. The Properties inspector saves descriptions and notes with each block, lets you disable executable blocks, and can invert comparisons and conditional loops. Register project data files with **Tools → Register Project Asset** to preview them under Assets.
+
+### Reuse a module
+
+Use **File → New Module** or **Import Module**. A `.module` sheet can contain reusable functions, types, methods, comments, and private globals. Select a function or type and check **Export from module** to make it available to direct importers. An imported symbol is qualified by its module name, such as `Inventory.LoadItems`. The Block Library lists the functions in scope, with typed arguments and **Go to Definition** for call actions. To give a module its own dependency, open its sheet and use **Add Dependency to Module**. Imports are relative paths and module names must be unique within the project.
+
+**JSON Inventory** and **Inventory Audit** share `Inventory.module`. Try an invalid JSON file or a row missing its name to see the error paths. Declare `Optional<T>` with `Some(value)` or `None()`, and `Result<T, E>` with `Ok(value)` or `Err(error)`. Use `.HasValue` or `.IsOk` to choose the branch before reading `.Value` or `.Error`. **If Optional Has Value** and **If Result Succeeded** insert visual comparisons. Use **File.TryReadText** and **Json.TryParse** to handle errors in the sheet.
+
+Interfaces, user-defined generics, and method overloading remain in the master specification. See [Publishing](docs/publishing.md) for cross-publishing kits and [Studio downloads](docs/studio-distribution.md) for the portable packages.
 
 [Master development specification](FlowLang%20Master%20Development%20Specification.md) · [Architecture and dependencies](docs/foundation.md)

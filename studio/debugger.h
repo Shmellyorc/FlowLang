@@ -24,6 +24,7 @@ public:
     void setWatches(QStringList watches);
     void setFrames(const QJsonArray& frames, const QHash<QString, QString>& filenames);
     void clearFrames(const QString& status);
+    QWidget* watchPanel() const { return watchPanel_; }
 
 signals:
     void frameSelected(const QString& document, const QString& block);
@@ -38,6 +39,7 @@ private:
     QTreeWidget* stack_;
     QTreeWidget* locals_;
     QTreeWidget* watchTree_;
+    QWidget* watchPanel_;
     QLineEdit* watchInput_;
     QJsonArray frames_;
     QJsonArray variables_;

@@ -1,6 +1,7 @@
 #include "studio/window.h"
 
 #include "compiler/native.h"
+#include "compiler/expression.h"
 #include "execution/publish.h"
 #include "document/storage.h"
 #include "studio/sheet.h"
@@ -11,6 +12,7 @@
 #include <QAction>
 #include <QCloseEvent>
 #include <QClipboard>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCompleter>
 #include <QDialog>
@@ -23,6 +25,7 @@
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QHash>
+#include <QHeaderView>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -37,6 +40,7 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStatusBar>
@@ -102,7 +106,7 @@ QStringList choicesFor(const SheetSymbols& symbols, const DeclaredType* expected
         for (const auto& variable : symbols.variables)
             if (collectionTypeName(typeName(variable.type)))
                 result.push_back(text(variable.name) + QStringLiteral(".Count"));
-    for (const auto& routine : symbols.routines)
+    for (const auto& [routine, document, block] : symbols.routines)
         if (routine.owner.empty() && routine.parameters.empty() && routine.result != DeclaredType{Type::Void} &&
             (!expected || typeName(routine.result) == typeName(*expected)))
             result.push_back(QString::fromStdString(routine.name) + "()");
@@ -254,7 +258,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent)
     restoreGeometry(preferences.value("window/geometry").toByteArray());
     const bool restored = restoreState(preferences.value("window/layout").toByteArray());
     updateDockHeaders();
-    if (!restored || preferences.value("window/layoutVersion").toInt() < 2)
+    if (!restored || preferences.value("window/layoutVersion").toInt() < 3)
         QTimer::singleShot(0, this, &Window::sizeDefaultDocks);
     changeTheme(preferences.value("appearance/theme").toString() == "light" ? Theme::Light : Theme::Dark);
 
@@ -378,14 +382,45 @@ void Window::buildDocks()
     explorerDock_ = dock(tr("Project Explorer"), "projectDock", Icon::Folder, explorer_, Qt::LeftDockWidgetArea);
     connect(explorer_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) {
         const auto path = item->data(0, Qt::UserRole).toString();
-        if (!path.isEmpty())
+        if (path.isEmpty())
+            return;
+        if (item->data(0, Qt::UserRole + 1).toBool())
+            previewAsset(path);
+        else
             openSheet(path);
+    });
+    explorer_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(explorer_, &QWidget::customContextMenuRequested, this, [this](const QPoint& position) {
+        auto* item = explorer_->itemAt(position);
+        if (!item || debugging_)
+            return;
+        const auto asset = item->data(0, Qt::UserRole + 1).toBool();
+        const auto relative = item->data(0, Qt::UserRole + 2).toString().toStdString();
+        if (relative.empty())
+            return;
+        QMenu menu(this);
+        auto* remove = menu.addAction(asset ? tr("Unregister Asset") : tr("Remove Project Import"));
+        if (menu.exec(explorer_->viewport()->mapToGlobal(position)) != remove)
+            return;
+        auto updated = project_;
+        std::erase(asset ? updated.assets : updated.imports, relative);
+        if (const auto result = storage::write(projectPath_, updated); !result) {
+            diagnosticFor("FL106", result.error());
+            return;
+        }
+        project_ = std::move(updated);
+        updateExplorer();
+        updateProperties();
     });
 
     auto* propertiesPanel = new QWidget(this);
-    propertiesPanel->setMinimumWidth(275);
     buildProperties(propertiesPanel);
-    propertiesDock_ = dock(tr("Properties"), "propertiesDock", Icon::Settings, propertiesPanel, Qt::RightDockWidgetArea);
+    auto* propertiesScroll = new QScrollArea(this);
+    propertiesScroll->setFrameShape(QFrame::NoFrame);
+    propertiesScroll->setWidgetResizable(true);
+    propertiesScroll->setMinimumWidth(275);
+    propertiesScroll->setWidget(propertiesPanel);
+    propertiesDock_ = dock(tr("Properties"), "propertiesDock", Icon::Settings, propertiesScroll, Qt::RightDockWidgetArea);
 
     auto* libraryPanel = new QWidget(this);
     auto* libraryLayout = new QVBoxLayout(libraryPanel);
@@ -521,14 +556,25 @@ void Window::buildDocks()
         });
     }
     outputDock_ = dock(tr("Output"), "outputDock", Icon::Output, outputPanel, Qt::BottomDockWidgetArea);
+    debugger_ = new DebuggerPanel(this);
+    watchesDock_ = dock(tr("Watch"), "watchesDock", Icon::Inspect, debugger_->watchPanel(), Qt::BottomDockWidgetArea);
+    splitDockWidget(outputDock_, watchesDock_, Qt::Horizontal);
 
     problems_ = new QListWidget(this);
     problems_->setObjectName("problems");
     problemsDock_ = dock(tr("Problems"), "problemsDock", Icon::Warning, problems_, Qt::BottomDockWidgetArea);
     tabifyDockWidget(outputDock_, problemsDock_);
-    debugger_ = new DebuggerPanel(this);
     debuggerDock_ = dock(tr("Debugger"), "debuggerDock", Icon::Inspect, debugger_, Qt::BottomDockWidgetArea);
     tabifyDockWidget(outputDock_, debuggerDock_);
+    profileResults_ = new QTreeWidget(this);
+    profileResults_->setObjectName("profileResults");
+    profileResults_->setHeaderLabels({tr("Routine"), tr("Calls"), tr("Total (ms)"), tr("Self (ms)")});
+    profileResults_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    for (int column = 1; column < profileResults_->columnCount(); ++column)
+        profileResults_->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    profileResults_->setRootIsDecorated(false);
+    profilerDock_ = dock(tr("Profiler"), "profilerDock", Icon::Inspect, profileResults_, Qt::BottomDockWidgetArea);
+    tabifyDockWidget(outputDock_, profilerDock_);
     outputDock_->raise();
     connect(debugger_, &DebuggerPanel::frameSelected, this, &Window::showSource);
     connect(debugger_, &DebuggerPanel::watchesChanged, this, &Window::saveDebuggerSettings);
@@ -552,7 +598,8 @@ void Window::sizeDefaultDocks()
 {
     resizeDocks({explorerDock_, propertiesDock_},
                 {qMax(190, width() * 16 / 100), qMax(275, width() * 22 / 100)}, Qt::Horizontal);
-    resizeDocks({outputDock_}, {qMax(110, height() * 19 / 100)}, Qt::Vertical);
+    resizeDocks({outputDock_}, {qMax(158, height() * 21 / 100)}, Qt::Vertical);
+    resizeDocks({outputDock_, watchesDock_}, {width() * 72 / 100, width() * 28 / 100}, Qt::Horizontal);
 }
 
 void Window::buildActions()
@@ -591,6 +638,9 @@ void Window::buildActions()
     add(file, tr("Open Project"), "openProject", QKeySequence::Open, &Window::openProject, Icon::Folder)->setIconText(tr("Open"));
     newSheetAction_ = file->addAction(icon(Icon::File), tr("New Event Sheet"), this, [this] { newSheet(SheetKind::Flow); });
     newTypesAction_ = file->addAction(icon(Icon::Panels), tr("New Types Sheet"), this, [this] { newSheet(SheetKind::Types); });
+    newModuleAction_ = file->addAction(icon(Icon::Panels), tr("New Module"), this, [this] { newSheet(SheetKind::Module); });
+    importModuleAction_ = file->addAction(tr("Import Module…"), this, [this] { importModule(); });
+    dependencyAction_ = file->addAction(tr("Add Dependency to Module…"), this, [this] { importModule(true); });
     newTypesAction_->setObjectName("newTypesSheet");
     newSheetAction_->setObjectName("newSheet");
     auto* newSheetButton = new QToolButton(tabs_);
@@ -602,6 +652,8 @@ void Window::buildActions()
     auto* sheetKinds = new QMenu(newSheetButton);
     sheetKinds->addAction(newSheetAction_);
     sheetKinds->addAction(newTypesAction_);
+    sheetKinds->addAction(newModuleAction_);
+    sheetKinds->addAction(importModuleAction_);
     newSheetButton->setMenu(sheetKinds);
     newSheetButton->setPopupMode(QToolButton::InstantPopup);
     connect(newSheetAction_, &QAction::changed, newSheetButton, [this, newSheetButton] {
@@ -661,6 +713,8 @@ void Window::buildActions()
 
     auto* application = menuBar()->addMenu(tr("&Application"));
     runAction_ = add(application, tr("Run"), "runProject", QKeySequence("F5"), &Window::run, Icon::Run);
+    profileAction_ = application->addAction(tr("Profile Run"), this, [this] { startRun(false, true); });
+    profileAction_->setObjectName("profileProject");
     stopAction_ = add(application, tr("Stop"), "stopProject", {}, [this] {
         runner_.kill();
     }, Icon::Stop);
@@ -699,6 +753,7 @@ void Window::buildActions()
     view->addSeparator();
     view->addAction(tr("Reset Workspace Layout"), this, &Window::resetLayout);
     auto* tools = menuBar()->addMenu(tr("&Tools"));
+    tools->addAction(tr("Register Project Asset…"), this, &Window::registerAsset);
     toolbar->addSeparator();
     auto* spacer = new QWidget(toolbar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -751,8 +806,21 @@ void Window::refreshLibrary()
         projectCalls_ = new QTreeWidgetItem(library_, {tr("Project Functions and Methods")});
         projectCalls_->setFlags(projectCalls_->flags() & ~(Qt::ItemIsSelectable | Qt::ItemIsDragEnabled));
         projectCalls_->setExpanded(true);
+        QHash<QString, QTreeWidgetItem*> modules;
         for (const auto& call : calls_) {
-            auto* leaf = new QTreeWidgetItem(projectCalls_, {text(call.target)});
+            auto* branch = projectCalls_;
+            if (const auto split = call.target.find('.'); call.signature.owner.empty() && split != call.target.npos) {
+                const auto module = text(call.target.substr(0, split));
+                auto*& group = modules[module];
+                if (!group) {
+                    group = new QTreeWidgetItem(projectCalls_, {module});
+                    group->setIcon(0, icon(Icon::Panels));
+                    group->setFlags(group->flags() & ~(Qt::ItemIsSelectable | Qt::ItemIsDragEnabled));
+                    group->setExpanded(true);
+                }
+                branch = group;
+            }
+            auto* leaf = new QTreeWidgetItem(branch, {text(call.target)});
             leaf->setIcon(0, icon(Icon::File));
             leaf->setData(0, Qt::UserRole + 1, text(call.target));
             QStringList signature;
@@ -767,6 +835,7 @@ void Window::refreshLibrary()
     const auto filter = librarySearch_->text().trimmed();
     const auto* sheet = currentSheet();
     const bool types = sheet && sheet->document().kind == SheetKind::Types;
+    const bool module = sheet && sheet->document().kind == SheetKind::Module;
     const auto updateBranch = [&](const auto& self, QTreeWidgetItem* item, bool ancestorMatches) -> bool {
         const bool titleMatches = ancestorMatches || item->text(0).contains(filter, Qt::CaseInsensitive);
         bool visible = titleMatches;
@@ -779,9 +848,9 @@ void Window::refreshLibrary()
             const auto kind = static_cast<BlockKind>(entry.toInt());
             const bool definition = kind == BlockKind::Struct || kind == BlockKind::ValueStruct ||
                 kind == BlockKind::Enum || kind == BlockKind::Method;
-            item->setDisabled(!sheet || (definition && !types) || (kind == BlockKind::Method && symbols_.records.empty()) ||
+            item->setDisabled(!sheet || (definition && !types && !module) || (kind == BlockKind::Method && symbols_.records.empty()) ||
                 (types && (kind == BlockKind::Start || kind == BlockKind::Global || kind == BlockKind::Function ||
-                           kind == BlockKind::Group)));
+                           kind == BlockKind::Group)) || (module && (kind == BlockKind::Start || kind == BlockKind::Group)));
         }
         return visible;
     };
@@ -864,6 +933,14 @@ std::optional<LibraryEntry> Window::libraryEntry(const Sheet& sheet, QStringView
         content = editDefinition(this, std::move(*content), scope, kind == BlockKind::Method);
     if (!content)
         return std::nullopt;
+    if (kind == BlockKind::HasValue || kind == BlockKind::IsOk) {
+        const auto suffix = kind == BlockKind::HasValue ? ".HasValue" : ".IsOk";
+        const auto value = std::ranges::find_if(scope.variables, [&](const Parameter& variable) {
+            return variable.name.ends_with(suffix);
+        });
+        if (value != scope.variables.end())
+            std::get<Compare>(*content).left = value->name;
+    }
     if (auto* variable = std::get_if<SetVariable>(&*content)) {
         const auto preferred = std::ranges::find_if(scope.variables, [variable](const Parameter& candidate) {
             const auto builtin = builtinType(typeName(candidate.type));
@@ -938,6 +1015,18 @@ void Window::editSelectedDefinition()
             sheet->editBlock(std::move(*edited));
 }
 
+void Window::goToDefinition()
+{
+    const auto* sheet = currentSheet();
+    const auto* block = sheet ? sheet->selectedBlock() : nullptr;
+    const auto* invoke = block ? std::get_if<Invoke>(&block->content) : nullptr;
+    if (!invoke)
+        return;
+    const auto target = std::ranges::find(calls_, invoke->target, &Callable::target);
+    if (target != calls_.end())
+        showSource(text(target->documentId), text(target->blockId));
+}
+
 void Window::buildProperties(QWidget* panel)
 {
     auto* inspector = new QVBoxLayout(panel);
@@ -973,6 +1062,44 @@ void Window::buildProperties(QWidget* panel)
     properties_->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     group->addLayout(properties_);
     inspector->addWidget(inspectorFields_);
+    const auto section = [&](const QString& title, QWidget*& widget) {
+        widget = new QWidget(panel);
+        auto* layout = new QVBoxLayout(widget);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(5);
+        auto* heading = new QLabel(title, widget);
+        heading->setObjectName("inspectorGroupTitle");
+        layout->addWidget(heading);
+        auto* fields = new QFormLayout;
+        fields->setContentsMargins(8, 0, 2, 0);
+        fields->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        layout->addLayout(fields);
+        inspector->addWidget(widget);
+        return fields;
+    };
+    auto* behavior = section(tr("Behavior"), blockBehavior_);
+    blockEnabled_ = new QCheckBox(tr("Enabled"), blockBehavior_);
+    blockEnabled_->setObjectName("blockEnabled");
+    blockInverted_ = new QCheckBox(tr("Invert condition"), blockBehavior_);
+    blockInverted_->setObjectName("blockInverted");
+    behavior->addRow(blockEnabled_);
+    behavior->addRow(blockInverted_);
+    auto* details = section(tr("Details"), blockDetails_);
+    blockDescription_ = new QLineEdit(blockDetails_);
+    blockDescription_->setObjectName("blockDescription");
+    blockNotes_ = new QLineEdit(blockDetails_);
+    blockNotes_->setObjectName("blockNotes");
+    details->addRow(tr("Description"), blockDescription_);
+    details->addRow(tr("Notes"), blockNotes_);
+    const auto saveDetails = [this] {
+        if (auto* sheet = currentSheet(); sheet && !debugging_)
+            sheet->editDetails(blockEnabled_->isChecked(), blockInverted_->isChecked(),
+                blockDescription_->text().toStdString(), blockNotes_->text().toStdString());
+    };
+    connect(blockEnabled_, &QCheckBox::clicked, this, saveDetails);
+    connect(blockInverted_, &QCheckBox::clicked, this, saveDetails);
+    connect(blockDescription_, &QLineEdit::editingFinished, this, saveDetails);
+    connect(blockNotes_, &QLineEdit::editingFinished, this, saveDetails);
     inspector->addStretch();
     name_ = new QLineEdit(panel);
     name_->setObjectName("globalName");
@@ -1015,6 +1142,16 @@ void Window::buildProperties(QWidget* panel)
     properties_->addRow(argumentPanel_);
     definition_ = new QPushButton(tr("Edit Definition"), panel);
     properties_->addRow(definition_);
+    exported_ = new QCheckBox(tr("Export from module"), panel);
+    exported_->setObjectName("exportModuleSymbol");
+    properties_->addRow(exported_);
+    connect(exported_, &QCheckBox::clicked, this, [this](bool checked) {
+        if (auto* sheet = currentSheet())
+            sheet->setExported(checked);
+    });
+    goToDefinition_ = new QPushButton(tr("Go to Definition"), panel);
+    properties_->addRow(goToDefinition_);
+    connect(goToDefinition_, &QPushButton::clicked, this, &Window::goToDefinition);
     connect(definition_, &QPushButton::clicked, this, &Window::editSelectedDefinition);
     connect(callTarget_, &QComboBox::activated, this, &Window::commitProperties);
     connect(callTarget_->lineEdit(), &QLineEdit::editingFinished, this, &Window::commitProperties);
@@ -1150,8 +1287,18 @@ void Window::updateProperties()
     properties_->setRowVisible(type_, declaration != nullptr);
     properties_->setRowVisible(value_, valueVisible);
     properties_->setRowVisible(definition_, routine || record || enumeration);
+    properties_->setRowVisible(exported_, block && sheet->document().kind == SheetKind::Module && canExport(*block));
+    exported_->setChecked(block && block->exported);
+    properties_->setRowVisible(goToDefinition_, call && callSignature != calls_.end());
+    blockBehavior_->setVisible(block && canDisable(*block));
+    blockInverted_->setVisible(block && canInvert(*block));
+    blockEnabled_->setChecked(block && !block->disabled);
+    blockInverted_->setChecked(block && block->inverted);
+    blockDetails_->setVisible(block != nullptr);
+    blockDescription_->setText(block ? text(block->description) : QString{});
+    blockNotes_->setText(block ? text(block->notes) : QString{});
     inspectorFields_->setVisible(valueVisible || update || collection || section || routine || record || enumeration || call);
-    inspectorGroupTitle_->setText(call ? tr("Arguments") : comparison ? tr("Expression") : tr("Details"));
+    inspectorGroupTitle_->setText(call ? tr("Arguments") : comparison ? tr("Expression") : tr("Properties"));
     id_->setVisible(block);
     id_->setText(block ? tr("ID: %1").arg(text(block->id).left(8)) : QString{});
     id_->setToolTip(block ? text(block->id) : QString{});
@@ -1519,9 +1666,13 @@ void Window::useProject(QString path, Project project)
     project_ = std::move(project);
     loadDebuggerSettings();
     setWindowTitle(tr("FlowLang Studio — %1").arg(text(project_.name)));
-    brand_->setText(windowTitle());
+    const auto label = brand_->fontMetrics().elidedText(windowTitle(), Qt::ElideRight, 285);
+    brand_->setText(label);
+    brand_->setMinimumWidth(brand_->fontMetrics().horizontalAdvance(label) + 23);
+    menuBar()->cornerWidget(Qt::TopLeftCorner)->adjustSize();
     output_->clear();
     problems_->clear();
+    profileResults_->clear();
     updateExplorer();
     updateActions();
     showStatus(tr("Opened %1.").arg(text(project_.name)));
@@ -1540,13 +1691,33 @@ void Window::newSheet(SheetKind kind)
         return;
     bool accepted = false;
     const auto extension = QString::fromUtf8(sheetExtension(kind));
-    const auto suggested = kind == SheetKind::Types ? QStringLiteral("types") : QStringLiteral("main");
+    const auto suggested = kind == SheetKind::Module ? QStringLiteral("MyModule") :
+        kind == SheetKind::Types ? QStringLiteral("types") : QStringLiteral("main");
     auto name = QInputDialog::getText(this, tr("New Source Sheet"), tr("File name"),
         QLineEdit::Normal, suggested + extension, &accepted).trimmed();
     if (!accepted || name.isEmpty())
         return;
     if (!name.endsWith(extension))
         name += extension;
+    if (kind == SheetKind::Module) {
+        const auto module = QFileInfo(name).completeBaseName().toStdString();
+        if (!validIdentifier(module) || QFileInfo(name).fileName() != name) {
+            showStatus(tr("Enter a module identifier as the filename, such as Inventory.module."));
+            return;
+        }
+        const auto path = sheetPath(name.toStdString());
+        if (const QFileInfo file(path); file.exists() || file.isSymLink()) {
+            showStatus(tr("A source file already exists at %1.").arg(path));
+            return;
+        }
+        if (const auto result = storage::write(path, Document{storage::newId(), {}, kind, module}); !result) {
+            showStatus(result.error());
+            return;
+        }
+        if (!addProjectImport(path))
+            showStatus(tr("Created %1. Import it again after fixing the project imports.").arg(path));
+        return;
+    }
     Project updated = project_;
     updated.sheets.push_back(name.toStdString());
     if (const auto result = validate(updated); !result) {
@@ -1571,6 +1742,102 @@ void Window::newSheet(SheetKind kind)
     project_ = std::move(updated);
     updateExplorer();
     openSheet(path);
+}
+
+bool Window::addProjectImport(const QString& path)
+{
+    auto updated = project_;
+    const auto relative = QFileInfo(projectPath_).absoluteDir().relativeFilePath(path).toStdString();
+    if (std::ranges::find(updated.imports, relative) == updated.imports.end()) {
+        updated.imports.push_back(relative);
+        if (const auto sources = projectSources(&updated); !sources) {
+            diagnosticFor("FL106", sources.error());
+            return false;
+        }
+        if (const auto result = storage::write(projectPath_, updated); !result) {
+            diagnosticFor("FL106", result.error());
+            return false;
+        }
+        project_ = std::move(updated);
+    }
+    updateExplorer();
+    openSheet(path);
+    updateProperties();
+    return true;
+}
+
+void Window::registerAsset()
+{
+    if (projectPath_.isEmpty() || debugging_)
+        return;
+    const auto folder = QFileInfo(projectPath_).absoluteDir();
+    const auto path = QFileDialog::getOpenFileName(this, tr("Register Project Asset"), folder.absolutePath());
+    if (path.isEmpty())
+        return;
+    auto updated = project_;
+    const auto relative = folder.relativeFilePath(QFileInfo(path).canonicalFilePath()).toStdString();
+    if (std::ranges::find(updated.assets, relative) != updated.assets.end())
+        return;
+    updated.assets.push_back(relative);
+    if (const auto result = storage::write(projectPath_, updated); !result) {
+        diagnosticFor("FL107", result.error());
+        return;
+    }
+    project_ = std::move(updated);
+    updateExplorer();
+}
+
+void Window::previewAsset(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        showStatus(tr("Could not open %1. %2").arg(QFileInfo(path).fileName(), file.errorString()));
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QFileInfo(path).fileName());
+    dialog.resize(760, 480);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* contents = new QPlainTextEdit(&dialog);
+    contents->setReadOnly(true);
+    const auto raw = file.read(1024 * 1024);
+    QStringDecoder decode(QStringDecoder::Utf8);
+    const QString preview = decode(raw);
+    contents->setPlainText(decode.hasError() || raw.contains('\0') ?
+        tr("Binary file · %1 bytes\n%2").arg(file.size()).arg(path) : preview);
+    layout->addWidget(contents);
+    if (!file.atEnd())
+        layout->addWidget(new QLabel(tr("Preview limited to the first 1 MiB."), &dialog));
+    auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::accept);
+    layout->addWidget(close);
+    dialog.exec();
+}
+
+void Window::importModule(bool dependency)
+{
+    auto* sheet = currentSheet();
+    if (projectPath_.isEmpty() || debugging_ || (dependency && (!sheet || sheet->document().kind != SheetKind::Module)))
+        return;
+    const auto folder = QFileInfo(dependency ? sheet->path() : projectPath_).absoluteDir();
+    const auto path = QFileDialog::getOpenFileName(this, tr("Import Module"), folder.absolutePath(), tr("FlowLang Modules (*.module)"));
+    if (path.isEmpty())
+        return;
+    if (dependency) {
+        auto draft = sheet->document();
+        const auto relative = folder.relativeFilePath(path).toStdString();
+        if (std::ranges::find(draft.imports, relative) != draft.imports.end())
+            return;
+        draft.imports.push_back(relative);
+        if (const auto sources = projectSources(nullptr, sheet->path(), &draft); !sources) {
+            diagnosticFor("FL106", sources.error());
+            return;
+        }
+        sheet->addModuleImport(relative);
+        updateExplorer();
+    } else {
+        addProjectImport(QFileInfo(path).canonicalFilePath());
+    }
 }
 
 void Window::openSheet(const QString& path)
@@ -1725,6 +1992,7 @@ void Window::updateExplorer()
     auto* sheets = new QTreeWidgetItem(root, {tr("Event Sheets")});
     sheets->setIcon(0, icon(Icon::Folder));
     QTreeWidgetItem* types = nullptr;
+    QTreeWidgetItem* functions = nullptr;
     for (const auto& file : project_.sheets) {
         const bool isTypes = sheetKind(file) == SheetKind::Types;
         if (isTypes && !types) {
@@ -1732,9 +2000,68 @@ void Window::updateExplorer()
             types->setIcon(0, icon(Icon::Folder));
             types->setExpanded(true);
         }
-        auto* item = new QTreeWidgetItem(isTypes ? types : sheets, {text(file)});
-        item->setData(0, Qt::UserRole, sheetPath(file));
+        const auto path = sheetPath(file);
+        auto* category = isTypes ? types : sheets;
+        if (!isTypes) {
+            const auto loaded = storage::readDocument(path);
+            if (loaded && std::ranges::any_of(loaded->blocks, [](const Block& block) {
+                    return std::holds_alternative<Routine>(block.content);
+                }) && std::ranges::none_of(loaded->blocks, [](const Block& block) {
+                    return std::holds_alternative<ApplicationStart>(block.content);
+                })) {
+                if (!functions) {
+                    functions = new QTreeWidgetItem(root, {tr("Functions")});
+                    functions->setIcon(0, icon(Icon::File));
+                    functions->setExpanded(true);
+                }
+                category = functions;
+            }
+        }
+        auto* item = new QTreeWidgetItem(category, {text(file)});
+        item->setData(0, Qt::UserRole, path);
         item->setIcon(0, icon(Icon::File));
+    }
+    if (!project_.imports.empty()) {
+        auto* modules = new QTreeWidgetItem(root, {tr("Modules")});
+        modules->setIcon(0, icon(Icon::Folder));
+        const auto addModule = [&](const QString& path, const QString& title) {
+            auto* item = new QTreeWidgetItem(modules, {title});
+            item->setIcon(0, icon(Icon::Panels));
+            item->setToolTip(0, path);
+            item->setData(0, Qt::UserRole, path);
+            for (const auto& name : project_.imports)
+                if (path == sheetPath(name) || path == QFileInfo(sheetPath(name)).canonicalFilePath()) {
+                    item->setData(0, Qt::UserRole + 2, text(name));
+                    break;
+                }
+        };
+        if (const auto sources = projectSources()) {
+            for (std::size_t i = 0; i < sources->documents.size(); ++i) {
+                const auto& module = sources->documents[i];
+                if (module.kind == SheetKind::Module)
+                    addModule(sources->paths.at(qsizetype(i)), text(module.module));
+            }
+        } else {
+            for (const auto& name : project_.imports) {
+                const auto path = sheetPath(name);
+                addModule(path, QFileInfo(path).fileName());
+            }
+        }
+        modules->setExpanded(true);
+    }
+    if (!project_.assets.empty()) {
+        auto* assets = new QTreeWidgetItem(root, {tr("Assets")});
+        assets->setIcon(0, icon(Icon::Folder));
+        for (const auto& name : project_.assets) {
+            const auto path = sheetPath(name);
+            auto* item = new QTreeWidgetItem(assets, {text(name)});
+            item->setIcon(0, icon(Icon::File));
+            item->setToolTip(0, path);
+            item->setData(0, Qt::UserRole, path);
+            item->setData(0, Qt::UserRole + 1, true);
+            item->setData(0, Qt::UserRole + 2, text(name));
+        }
+        assets->setExpanded(true);
     }
     root->setExpanded(true);
     sheets->setExpanded(true);
@@ -1769,6 +2096,9 @@ void Window::updateActions()
     const bool publishing = linker_.state() != QProcess::NotRunning;
     newSheetAction_->setEnabled(projectOpen && !debugging_);
     newTypesAction_->setEnabled(projectOpen && !debugging_);
+    newModuleAction_->setEnabled(projectOpen && !debugging_);
+    importModuleAction_->setEnabled(projectOpen && !debugging_);
+    dependencyAction_->setEnabled(projectOpen && !debugging_ && sheet && sheet->document().kind == SheetKind::Module);
     saveAction_->setEnabled(sheet);
     saveAllAction_->setEnabled(tabs_->count() > 0);
     deleteAction_->setEnabled(canEdit);
@@ -1777,6 +2107,7 @@ void Window::updateActions()
     runAction_->setEnabled(projectOpen && (!running || debugPaused_));
     runAction_->setText(debugPaused_ ? tr("Continue") : tr("Run"));
     debugAction_->setEnabled(projectOpen && !running && !publishing);
+    profileAction_->setEnabled(projectOpen && !running && !publishing);
     breakpointAction_->setEnabled(sheet && sheet->canBreakAt(sheet->selectedId()));
     pauseAction_->setEnabled(debugging_ && running && !debugPaused_ && !pauseRequested_);
     for (auto* action : {continueAction_, stepIntoAction_, stepOverAction_})
@@ -1791,21 +2122,20 @@ void Window::updateActions()
 
 std::expected<std::vector<Document>, QString> Window::sourceDocuments() const
 {
-    std::vector<Document> documents;
-    for (const auto& file : project_.sheets) {
-        const auto path = sheetPath(file);
-        if (const auto* sheet = openTab(path)) {
-            documents.push_back(sheet->document());
-        } else {
-            if (QFileInfo(path).isSymLink())
-                return std::unexpected(tr("Source sheet links are unsupported. %1").arg(text(file)));
-            auto document = storage::readDocument(path);
-            if (!document)
-                return std::unexpected(tr("%1: %2").arg(text(file), document.error()));
-            documents.push_back(std::move(*document));
-        }
-    }
-    return documents;
+    return projectSources().transform([](storage::Sources&& sources) { return std::move(sources.documents); });
+}
+
+std::expected<storage::Sources, QString> Window::projectSources(const Project* project,
+    const QString& draftPath, const Document* draft) const
+{
+    return storage::loadSources(projectPath_, project ? *project : project_,
+        [this, &draftPath, draft](const QString& path) -> std::expected<Document, QString> {
+        if (draft && path == draftPath)
+            return *draft;
+        if (const auto* sheet = openTab(path))
+            return sheet->document();
+        return storage::readDocument(path);
+    });
 }
 
 std::optional<Program> Window::compile()
@@ -1849,15 +2179,15 @@ void Window::run()
         startRun(false);
 }
 
-void Window::startRun(bool debugging)
+void Window::startRun(bool debugging, bool profiling)
 {
     if (runner_.state() != QProcess::NotRunning)
         return;
     commitProperties();
     problems_->clear();
-    const auto documents = sourceDocuments();
-    if (!documents) {
-        diagnosticFor("FL105", documents.error());
+    const auto project = projectSources();
+    if (!project) {
+        diagnosticFor("FL105", project.error());
         return;
     }
     if (projectPath_.isEmpty())
@@ -1865,10 +2195,13 @@ void Window::startRun(bool debugging)
 
     QJsonArray sources;
     debugFiles_.clear();
-    for (std::size_t i = 0; i < documents->size(); ++i) {
-        const auto& document = (*documents)[i];
+    debugPaths_.clear();
+    for (std::size_t i = 0; i < project->documents.size(); ++i) {
+        const auto& document = project->documents[i];
+        const auto path = project->paths.at(qsizetype(i));
         sources.append(storage::encode(document));
-        debugFiles_.insert(text(document.id), text(project_.sheets[i]));
+        debugFiles_.insert(text(document.id), QFileInfo(path).fileName());
+        debugPaths_.insert(text(document.id), path);
     }
     debugging_ = debugging;
     debugPaused_ = false;
@@ -1877,7 +2210,8 @@ void Window::startRun(bool debugging)
     runnerMessages_.clear();
     outputDecoder_.resetState();
     output_->clear();
-    runPayload_ = QJsonDocument(QJsonObject{{"sources", sources}, {"breakpoints", debugging ? breakpointPayload() : QJsonArray{}}})
+    runPayload_ = QJsonDocument(QJsonObject{{"sources", sources}, {"profile", profiling},
+        {"breakpoints", debugging ? breakpointPayload() : QJsonArray{}}})
         .toJson(QJsonDocument::Compact) + '\n';
     consoleInputRow_->hide();
     if (debugging_) {
@@ -1885,6 +2219,10 @@ void Window::startRun(bool debugging)
         debugger_->clearFrames(tr("Debugger starting…"));
         debuggerDock_->show();
         debuggerDock_->raise();
+    } else if (profiling) {
+        profileResults_->clear();
+        profilerDock_->show();
+        profilerDock_->raise();
     } else {
         outputDock_->show();
         outputDock_->raise();
@@ -1892,7 +2230,7 @@ void Window::startRun(bool debugging)
     runner_.setWorkingDirectory(QFileInfo(projectPath_).absolutePath());
     const auto installedRunner = publishing::runnerPath();
     runner_.start(installedRunner.isEmpty() ? QString::fromUtf8(FLOWLANG_RUNNER_PATH) : installedRunner, debugging ? QStringList{"--debug"} : QStringList{"--interactive"});
-    showStatus(debugging ? tr("Debugging %1…").arg(text(project_.name)) : tr("Running %1…").arg(text(project_.name)));
+    showStatus((debugging ? tr("Debugging %1…") : profiling ? tr("Profiling %1…") : tr("Running %1…")).arg(text(project_.name)));
     updateActions();
 }
 
@@ -1934,6 +2272,19 @@ void Window::readRunnerMessages(bool final)
             const auto event = QJsonDocument::fromJson(line.sliced(11)).object();
             if (event["event"] == "finished") {
                 runner_.closeWriteChannel();
+            } else if (event["event"] == "profile") {
+                auto rows = event["rows"].toArray();
+                std::vector<QJsonObject> timings;
+                for (const auto& row : rows)
+                    timings.push_back(row.toObject());
+                std::ranges::sort(timings, std::greater{}, [](const QJsonObject& row) { return row["self"].toInteger(); });
+                for (const auto& timing : timings) {
+                    const auto elapsed = [&](const char* field) {
+                        return QString::number(timing[field].toInteger() / 1000000.0, 'f', 3);
+                    };
+                    new QTreeWidgetItem(profileResults_, {timing["name"].toString(),
+                        QString::number(timing["calls"].toInteger()), elapsed("total"), elapsed("self")});
+                }
             } else if (event["event"] == "input") {
                 consoleInput_->clear();
                 consoleInputRow_->show();
@@ -1992,6 +2343,8 @@ void Window::setDebugEditingLock(bool locked)
     for (int i = 0; i < tabs_->count(); ++i)
         sheetAt(i)->setEditingLocked(locked);
     inspectorFields_->setEnabled(!locked);
+    blockBehavior_->setEnabled(!locked);
+    blockDetails_->setEnabled(!locked);
     library_->setEnabled(!locked);
     insertBlock_->setEnabled(!locked && !entryToken(library_->currentItem()).isEmpty());
     auto* sheet = currentSheet();
@@ -2012,26 +2365,23 @@ void Window::resetDebugger(const QString& status)
 
 void Window::showSource(const QString& document, const QString& block)
 {
-    if (document.isEmpty() || block.isEmpty())
+    if (document.isEmpty())
         return;
-    for (const auto& name : project_.sheets) {
-        const auto path = sheetPath(name);
-        if (const auto* sheet = openTab(path)) {
-            if (text(sheet->document().id) != document)
-                continue;
-        } else if (debugging_) {
-            if (debugFiles_.value(document) != text(name))
-                continue;
-        } else {
-            const auto loaded = storage::readDocument(path);
-            if (!loaded || text(loaded->id) != document)
-                continue;
-        }
-        openSheet(path);
-        if (auto* sheet = currentSheet())
-            sheet->selectBlock(block.toStdString());
-        return;
+    QString path;
+    if (debugging_) {
+        path = debugPaths_.value(document);
+    } else if (const auto sources = projectSources()) {
+        for (std::size_t i = 0; i < sources->documents.size(); ++i)
+            if (text(sources->documents[i].id) == document) {
+                path = sources->paths.at(qsizetype(i));
+                break;
+            }
     }
+    if (path.isEmpty())
+        return;
+    openSheet(path);
+    if (auto* sheet = currentSheet(); sheet && sheet->path() == path && !block.isEmpty())
+        sheet->selectBlock(block.toStdString());
 }
 
 QJsonArray Window::breakpointPayload() const
@@ -2082,8 +2432,13 @@ void Window::publish()
     if (filename.isEmpty())
         return;
     const auto destination = publishing::destinationFor(*target, filename);
-    if (!publishing::canPublishTo(destination, projectPath_, project_)) {
-        diagnosticFor("FL204", tr("Choose a destination outside the project's source files."));
+    const auto sources = projectSources();
+    if (!sources) {
+        diagnosticFor("FL201", sources.error());
+        return;
+    }
+    if (!publishing::canPublishTo(destination, projectPath_, sources->paths + sources->assets)) {
+        diagnosticFor("FL204", tr("Choose a destination outside the project's source files and assets."));
         return;
     }
     auto staged = publishing::prepare(*program, *target, destination);
@@ -2160,7 +2515,7 @@ void Window::closeEvent(QCloseEvent* event)
     }
     QSettings preferences;
     preferences.setValue("window/layout", saveState());
-    preferences.setValue("window/layoutVersion", 2);
+    preferences.setValue("window/layoutVersion", 3);
     preferences.setValue("window/geometry", saveGeometry());
     event->accept();
 }

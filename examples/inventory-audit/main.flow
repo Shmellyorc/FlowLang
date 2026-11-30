@@ -1,0 +1,167 @@
+{
+    "format": "flowlang.sheet",
+    "version": 3,
+    "id": "inventory-audit-main",
+    "blocks": [
+        {
+            "id": "intro",
+            "kind": "comment",
+            "text": "List every invalid inventory row and its validation error"
+        },
+        {
+            "id": "app",
+            "kind": "applicationStart",
+            "actions": [
+                {
+                    "id": "loaded",
+                    "kind": "local",
+                    "name": "loaded",
+                    "type": "Result<List<json>, string>",
+                    "initializer": "Inventory.LoadItems(\"inventory.json\")"
+                },
+                {
+                    "id": "file-valid",
+                    "kind": "compare",
+                    "left": "loaded.IsOk",
+                    "operator": "==",
+                    "right": "true",
+                    "actions": [
+                        {
+                            "id": "entries",
+                            "kind": "local",
+                            "name": "entries",
+                            "type": "List<json>",
+                            "initializer": "loaded.Value"
+                        },
+                        {
+                            "id": "report",
+                            "kind": "local",
+                            "name": "report",
+                            "type": "string",
+                            "initializer": "\"Inventory audit\\n\""
+                        },
+                        {
+                            "id": "rows",
+                            "kind": "forEach",
+                            "collection": "entries",
+                            "item": "entry",
+                            "index": "row",
+                            "actions": [
+                                {
+                                    "id": "name",
+                                    "kind": "local",
+                                    "name": "name",
+                                    "type": "Optional<string>",
+                                    "initializer": "Inventory.ReadName(entry)"
+                                },
+                                {
+                                    "id": "quantity",
+                                    "kind": "local",
+                                    "name": "quantity",
+                                    "type": "Result<i64, string>",
+                                    "initializer": "Inventory.ReadQuantity(entry)"
+                                },
+                                {
+                                    "id": "problem",
+                                    "kind": "local",
+                                    "name": "problem",
+                                    "type": "string",
+                                    "initializer": "\"\""
+                                },
+                                {
+                                    "id": "missing-name",
+                                    "kind": "compare",
+                                    "left": "name.HasValue",
+                                    "operator": "==",
+                                    "right": "false",
+                                    "actions": [
+                                        {
+                                            "id": "bad-name",
+                                            "kind": "setVariable",
+                                            "target": "problem",
+                                            "value": "\"Name must be a string.\"",
+                                            "operation": "set"
+                                        }
+                                    ]
+                                },
+                                {
+                                    "id": "invalid-quantity",
+                                    "kind": "elseIf",
+                                    "test": "!quantity.IsOk",
+                                    "actions": [
+                                        {
+                                            "id": "bad-quantity",
+                                            "kind": "setVariable",
+                                            "target": "problem",
+                                            "value": "quantity.Error",
+                                            "operation": "set"
+                                        }
+                                    ]
+                                },
+                                {
+                                    "id": "row-invalid",
+                                    "kind": "compare",
+                                    "left": "Text.Length(problem)",
+                                    "operator": ">",
+                                    "right": "0",
+                                    "actions": [
+                                        {
+                                            "id": "append-error",
+                                            "kind": "setVariable",
+                                            "target": "report",
+                                            "operation": "set",
+                                            "value": "Text.Concat(report, Text.Concat(Text.FromInteger(row + 1), Text.Concat(\": \", Text.Concat(problem, \"\\n\"))))"
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "id": "written",
+                            "kind": "local",
+                            "name": "written",
+                            "type": "bool",
+                            "initializer": "File.WriteText(\"audit.txt\", report)"
+                        },
+                        {
+                            "id": "write-ok",
+                            "kind": "compare",
+                            "left": "written",
+                            "operator": "==",
+                            "right": "true",
+                            "actions": [
+                                {
+                                    "id": "done",
+                                    "kind": "consolePrint",
+                                    "argument": "\"Wrote audit.txt\""
+                                }
+                            ]
+                        },
+                        {
+                            "id": "write-failed",
+                            "kind": "else",
+                            "actions": [
+                                {
+                                    "id": "message",
+                                    "kind": "consolePrint",
+                                    "argument": "\"Could not write audit.txt.\""
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "id": "input-error",
+                    "kind": "else",
+                    "actions": [
+                        {
+                            "id": "read-error",
+                            "kind": "consolePrint",
+                            "argument": "loaded.Error"
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

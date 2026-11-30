@@ -51,7 +51,7 @@ struct Variable {
 enum class Opcode {
     Negate, Not, Add, Subtract, Multiply, Divide, Remainder, And, Or,
     Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, Convert, Clamp, Construct, Member, Call,
-    CollectionCreate, CollectionIndex, CollectionCount, CollectionContainsKey, CollectionPeek, CollectionTake, StandardCall
+    CollectionCreate, CollectionIndex, CollectionCount, CollectionContainsKey, CollectionPeek, CollectionTake, StandardCall, Outcome
 };
 
 struct Expression;
@@ -145,6 +145,7 @@ struct RecordType {
     bool byValue;
     std::vector<std::string> names;
     std::vector<ValueType> fields;
+    bool outcome = false;
 };
 
 struct Function {
@@ -170,6 +171,7 @@ struct Program {
     std::vector<ValueType> locals;
     std::vector<Statement> body;
     std::vector<DebugPoint> debugPoints;
+    bool profile = false;
 };
 
 std::expected<Program, Diagnostic> analyze(std::span<const Document> documents, bool debug = false);

@@ -14,4 +14,8 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/published_inventory.py"
                 --flowlang "$<TARGET_FILE:flowlang>" --target "${flowlang_target}")
     set_tests_properties(flowlang_published_inventory PROPERTIES TIMEOUT 90)
+    add_test(NAME flowlang_published_audit
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/published_inventory.py"
+                --flowlang "$<TARGET_FILE:flowlang>" --target "${flowlang_target}" --example inventory-audit)
+    set_tests_properties(flowlang_published_audit PROPERTIES TIMEOUT 90)
 endif()

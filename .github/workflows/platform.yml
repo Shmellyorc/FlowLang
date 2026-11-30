@@ -1,5 +1,5 @@
 name: Native publishing
-on: [push, pull_request, workflow_dispatch]
+on: workflow_dispatch
 
 permissions:
   contents: read
@@ -168,11 +168,12 @@ jobs:
             compilers+=("-DCMAKE_C_COMPILER=cl" "-DCMAKE_CXX_COMPILER=cl")
           fi
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DFLOWLANG_PORTABLE_STUDIO=ON \
             -DCMAKE_PREFIX_PATH="$QT_PREFIX;$llvm_prefix" "${compilers[@]}"
           cmake --build build --parallel 3
       - name: Test Studio
         run: ctest --test-dir build --output-on-failure -R "^flowlang_workflow$"
-      - name: Publish and verify JSON Inventory
+      - name: Publish and verify both inventory examples
         id: inventory
         if: "!cancelled() && steps.build.outcome == 'success'"
         shell: bash
@@ -183,9 +184,43 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then publisher="$publisher.exe"; fi
           python tests/published_inventory.py --flowlang "$publisher" --target "$PUBLISH_TARGET" \
             --artifacts "build/published/$PUBLISH_TARGET"
+          python tests/published_inventory.py --flowlang "$publisher" --target "$PUBLISH_TARGET" \
+            --example inventory-audit --artifacts "build/audit/$PUBLISH_TARGET"
       - uses: actions/upload-artifact@v4
         if: "!cancelled() && steps.inventory.outcome == 'success'"
         with:
           name: json-inventory-${{ matrix.target }}
           path: build/published/${{ matrix.target }}/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled() && steps.inventory.outcome == 'success'"
+        with:
+          name: inventory-audit-${{ matrix.target }}
+          path: build/audit/${{ matrix.target }}/
+          if-no-files-found: error
+      - name: Package and verify portable Studio
+        id: studio-package
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          package="$PWD/build/studio-package"
+          llvm_prefix="${FLOWLANG_LLVM_PREFIX:-$RUNNER_TEMP/llvm}"
+          cmake --install build --prefix "$package"
+          python tests/portable_studio.py --package "$package" --target "$TARGET" \
+            --llvm-version "$LLVM_VERSION" --exclude-sdk "$QT_PREFIX" --exclude-sdk "$llvm_prefix"
+          archive="$PWD/build/FlowLang-Studio-$TARGET"
+          cd "$package"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cmake -E tar cf "$archive.zip" --format=zip .
+          else
+            cmake -E tar cfz "$archive.tar.gz" --format=gnutar .
+          fi
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled() && steps.studio-package.outcome == 'success'"
+        with:
+          name: flowlang-studio-${{ matrix.target }}
+          path: build/FlowLang-Studio-${{ matrix.target }}.*
+          compression-level: 0
           if-no-files-found: error

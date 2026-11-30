@@ -45,17 +45,19 @@ int main(int argc, char* argv[])
             return fail("FL102", document.error());
         documents.push_back(std::move(*document));
     }
-    const auto program = flow::analyze(documents, debugging);
+    auto program = flow::analyze(documents, debugging);
     if (!program)
         return fail(QString::fromStdString(program.error().code),
                     QString::fromStdString(program.error().message), program.error().location);
+    program->profile = interactive && !debugging && request["profile"].toBool();
     const flow::RuntimeSymbols runtime{flow_initialize, flow_runtime_status, flow_print_string,
         flow_print_i64, flow_print_bool, flow_print_u64, flow_print_real, flow_print_char,
         flow_equal_string, flow_allocate, flow_add_root, flow_remove_root, flow_division_error,
         flow_collection_new, flow_collection_count, flow_collection_append,
         flow_collection_at, flow_collection_lookup, flow_collection_contains,
         flow_collection_remove_at, flow_collection_remove_key, flow_collection_clear,
-        flow_collection_snapshot, flow_collection_key_at, flow_collection_key_length, flow_standard_call, flow_range_step_error, flow_console_part};
+        flow_collection_snapshot, flow_collection_key_at, flow_collection_key_length, flow_standard_call,
+        flow_range_step_error, flow_console_part, flow_outcome_error};
     const auto result = interactive ?
         flow::execution::interactive(*program, runtime, request["breakpoints"].toArray()) : flow::execute(*program, runtime);
     if (!result)

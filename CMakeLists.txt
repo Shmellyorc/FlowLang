@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 option(FLOWLANG_RUNTIME_ONLY "Build a publishing runtime kit without Qt or LLVM libraries" OFF)
+option(FLOWLANG_PORTABLE_STUDIO "Install Studio with the Qt and LLVM tools it uses" OFF)
 if(FLOWLANG_RUNTIME_ONLY)
     project(FlowLang VERSION 0.1.0 LANGUAGES C)
 else()
@@ -38,6 +39,9 @@ endif()
 set(flowlang_target "${target_os}-${target_arch}")
 set(FLOWLANG_PUBLISH_KITS_DIR "" CACHE PATH "Default path to local cross-publishing kits")
 set(kit_destination "share/flowlang/kits/${flowlang_target}")
+if(APPLE AND FLOWLANG_PORTABLE_STUDIO AND NOT FLOWLANG_RUNTIME_ONLY)
+    set(kit_destination "FlowLangStudio.app/Contents/Resources/${kit_destination}")
+endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -160,8 +164,83 @@ add_dependencies(flow_studio flowlang-runner flow_runtime)
 qt_add_executable(FlowLangStudio WIN32 MACOSX_BUNDLE studio/main.cpp)
 target_link_libraries(FlowLangStudio PRIVATE flow_studio)
 
-install(TARGETS FlowLangStudio flowlang-runner flowlang RUNTIME DESTINATION bin BUNDLE DESTINATION .)
-install(DIRECTORY examples/ DESTINATION share/flowlang/examples)
+set(studio_bin bin)
+set(studio_examples "share/flowlang/examples")
+if(APPLE AND FLOWLANG_PORTABLE_STUDIO)
+    set(studio_bin "FlowLangStudio.app/Contents/MacOS")
+    set(studio_examples "FlowLangStudio.app/Contents/Resources/${studio_examples}")
+endif()
+install(TARGETS FlowLangStudio flowlang-runner flowlang RUNTIME DESTINATION "${studio_bin}" BUNDLE DESTINATION .)
+install(DIRECTORY examples/ DESTINATION "${studio_examples}")
+
+if(FLOWLANG_PORTABLE_STUDIO)
+    set(clang_name "clang${CMAKE_EXECUTABLE_SUFFIX}")
+    file(REAL_PATH "${FLOWLANG_CLANG}" packaged_clang)
+    install(PROGRAMS "${packaged_clang}" DESTINATION "${studio_bin}" RENAME "${clang_name}")
+    if(NOT APPLE)
+        if(WIN32)
+            set(lld_name lld-link.exe)
+        else()
+            set(lld_name ld.lld)
+        endif()
+        find_program(FLOWLANG_LLD NAMES "${lld_name}" PATHS "${LLVM_TOOLS_BINARY_DIR}" NO_DEFAULT_PATH REQUIRED)
+        file(REAL_PATH "${FLOWLANG_LLD}" packaged_lld)
+        install(PROGRAMS "${packaged_lld}" DESTINATION "${studio_bin}" RENAME "${lld_name}")
+    endif()
+    if(APPLE)
+        set_target_properties(FlowLangStudio flowlang-runner flowlang PROPERTIES
+            INSTALL_RPATH "@executable_path/../Frameworks;${LLVM_LIBRARY_DIRS}")
+        if(TARGET Qt6::QOffscreenIntegrationPlugin)
+            install(FILES "$<TARGET_FILE:Qt6::QOffscreenIntegrationPlugin>"
+                DESTINATION "FlowLangStudio.app/Contents/PlugIns/platforms")
+        endif()
+        qt_generate_deploy_script(OUTPUT_SCRIPT studio_deploy CONTENT "
+            qt6_deploy_runtime_dependencies(
+                EXECUTABLE FlowLangStudio.app NO_TRANSLATIONS
+                ADDITIONAL_EXECUTABLES
+                    \"${studio_bin}/flowlang-runner\" \"${studio_bin}/flowlang\" \"${studio_bin}/${clang_name}\")
+        ")
+    elseif(WIN32)
+        qt_generate_deploy_script(OUTPUT_SCRIPT studio_deploy CONTENT "
+            qt6_deploy_runtime_dependencies(
+                EXECUTABLE \"$<TARGET_FILE:FlowLangStudio>\"
+                GENERATE_QT_CONF NO_TRANSLATIONS INCLUDE_PLUGINS qoffscreen
+                ADDITIONAL_EXECUTABLES \"$<TARGET_FILE:flowlang-runner>\" \"$<TARGET_FILE:flowlang>\")
+            set(install_bin \"\${QT_DEPLOY_PREFIX}/${studio_bin}\")
+            file(GET_RUNTIME_DEPENDENCIES
+                EXECUTABLES \"\${install_bin}/flowlang-runner.exe\" \"\${install_bin}/flowlang.exe\"
+                    \"\${install_bin}/${clang_name}\" \"\${install_bin}/${lld_name}\"
+                DIRECTORIES \"${LLVM_TOOLS_BINARY_DIR}\"
+                PRE_EXCLUDE_REGEXES \"^[aA][pP][iI]-\" \"^[eE][xX][tT]-\"
+                POST_EXCLUDE_REGEXES \"[Ww]indows[/\\\\][Ss]ystem32\"
+                RESOLVED_DEPENDENCIES_VAR runtime_dlls)
+            foreach(runtime_dll IN LISTS runtime_dlls)
+                get_filename_component(folder \"\${runtime_dll}\" DIRECTORY)
+                if(folder STREQUAL \"${LLVM_TOOLS_BINARY_DIR}\")
+                    file(INSTALL \"\${runtime_dll}\" DESTINATION \"\${install_bin}\")
+                endif()
+            endforeach()
+        ")
+    else()
+        set_target_properties(FlowLangStudio flowlang-runner flowlang PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+        qt_generate_deploy_script(OUTPUT_SCRIPT studio_deploy CONTENT "
+            qt6_deploy_runtime_dependencies(
+                EXECUTABLE \"$<TARGET_FILE:FlowLangStudio>\"
+                GENERATE_QT_CONF NO_TRANSLATIONS INCLUDE_PLUGINS qoffscreen
+                ADDITIONAL_EXECUTABLES \"$<TARGET_FILE:flowlang-runner>\" \"${FLOWLANG_CLANG}\" \"${FLOWLANG_LLD}\")
+        ")
+    endif()
+    install(SCRIPT "${studio_deploy}")
+    if(APPLE)
+        install(CODE [[
+            execute_process(COMMAND /usr/bin/codesign --force --deep --sign -
+                "${CMAKE_INSTALL_PREFIX}/FlowLangStudio.app" COMMAND_ERROR_IS_FATAL ANY)
+        ]])
+    endif()
+    install(FILES docs/studio-distribution.md DESTINATION . RENAME Readme.md)
+    install(FILES runtime/vendor/yyjson/LICENSE DESTINATION licenses RENAME yyjson.txt)
+    install(FILES "${bdwgc_SOURCE_DIR}/README.md" DESTINATION licenses RENAME bdwgc.md)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)

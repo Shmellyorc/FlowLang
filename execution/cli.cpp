@@ -53,20 +53,13 @@ int main(int argc, char** argv)
     const auto project = storage::readProject(manifest.absoluteFilePath());
     if (!project)
         return fail(project.error());
+    const auto sources = storage::loadSources(manifest.absoluteFilePath(), *project);
+    if (!sources)
+        return fail(sources.error());
     const auto output = publishing::destinationFor(*target, parser.value(outputOption));
-    if (!publishing::canPublishTo(output, manifest.absoluteFilePath(), *project))
-        return fail("Choose a destination outside the project's source files.");
-    std::vector<Document> documents;
-    for (const auto& sheet : project->sheets) {
-        const auto path = manifest.absoluteDir().filePath(QString::fromStdString(sheet));
-        if (QFileInfo(path).isSymLink())
-            return fail(QStringLiteral("Source sheet links are unsupported. %1").arg(path));
-        auto document = storage::readDocument(path);
-        if (!document)
-            return fail(QStringLiteral("%1: %2").arg(path, document.error()));
-        documents.push_back(std::move(*document));
-    }
-    const auto program = analyze(documents);
+    if (!publishing::canPublishTo(output, manifest.absoluteFilePath(), sources->paths + sources->assets))
+        return fail("Choose a destination outside the project's source files and assets.");
+    const auto program = analyze(sources->documents);
     if (!program)
         return fail(QString::fromStdString(program.error().code + " " + program.error().message));
     auto staged = publishing::prepare(*program, *target, output, parser.value(kitsOption));

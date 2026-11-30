@@ -47,6 +47,8 @@ std::string_view defaultValue(const DeclaredType& type)
         default: return "0";
         }
     }
+    if (const auto outcome = outcomeTypeName(typeName(type)); outcome && outcome->error.empty())
+        return "None()";
     return {};
 }
 
@@ -156,19 +158,84 @@ std::optional<CollectionTypeName> collectionTypeName(std::string_view name)
     return {};
 }
 
+std::optional<OutcomeTypeName> outcomeTypeName(std::string_view name)
+{
+    const auto trim = [](std::string_view value) {
+        const auto first = value.find_first_not_of(" \t\r\n");
+        return first == value.npos ? std::string_view{} : value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
+    };
+    name = trim(name);
+    const auto open = name.find('<');
+    if (open == name.npos || !name.ends_with('>'))
+        return {};
+    const auto base = trim(name.substr(0, open));
+    const auto items = name.substr(open + 1, name.size() - open - 2);
+    if (base != "Optional" && base != "Result")
+        return {};
+    int depth = 0;
+    std::size_t separator = items.npos;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (items[i] == '<')
+            ++depth;
+        else if (items[i] == '>' && --depth < 0)
+            return {};
+        else if (items[i] == ',' && depth == 0) {
+            if (separator != items.npos)
+                return {};
+            separator = i;
+        }
+    }
+    if (depth != 0 || (base == "Optional") != (separator == items.npos))
+        return {};
+    const auto value = trim(items.substr(0, separator));
+    const auto error = separator == items.npos ? std::string_view{} : trim(items.substr(separator + 1));
+    if (value.empty() || (base == "Result" && error.empty()))
+        return {};
+    return OutcomeTypeName{value, error};
+}
+
 std::string_view sheetExtension(SheetKind kind)
 {
-    return kind == SheetKind::Types ? ".types" : ".flow";
+    switch (kind) {
+    case SheetKind::Flow: return ".flow";
+    case SheetKind::Types: return ".types";
+    case SheetKind::Module: return ".module";
+    }
+    return {};
 }
 
 std::optional<SheetKind> sheetKind(std::string_view filename)
 {
-    for (auto kind : {SheetKind::Flow, SheetKind::Types}) {
+    for (auto kind : {SheetKind::Flow, SheetKind::Types, SheetKind::Module}) {
         const auto extension = sheetExtension(kind);
         if (filename.size() > extension.size() && filename.ends_with(extension))
             return kind;
     }
     return {};
+}
+
+bool canExport(const Block& block)
+{
+    const auto* routine = std::get_if<Routine>(&block.content);
+    return (routine && routine->owner.empty()) || std::holds_alternative<Record>(block.content) ||
+        std::holds_alternative<Enum>(block.content);
+}
+
+bool canDisable(const Block& block)
+{
+    return isAction(block) || std::holds_alternative<ApplicationStart>(block.content) ||
+        (isNested(block) && !std::holds_alternative<Comment>(block.content));
+}
+
+bool canInvert(const Block& block)
+{
+    return std::holds_alternative<Compare>(block.content) || std::holds_alternative<ElseIf>(block.content) ||
+        std::holds_alternative<While>(block.content);
+}
+
+bool importsModule(const Document& document, std::string_view name)
+{
+    return std::ranges::find(document.importedModules, name) != document.importedModules.end();
 }
 
 bool isNested(const Block& block)
@@ -201,6 +268,8 @@ std::expected<void, std::string> validateBlock(const Block& block, std::set<std:
 {
     if (block.id.empty() || !ids.insert(block.id).second)
         return std::unexpected("Source blocks must have unique, nonempty IDs.");
+    if ((block.disabled && !canDisable(block)) || (block.inverted && !canInvert(block)))
+        return std::unexpected("The block does not support its selected behavior.");
     if (!isEvent(block) && (!block.children.empty() || !block.conditions.empty()))
         return std::unexpected("Only events can contain conditions, actions or sub-events.");
 
@@ -271,6 +340,12 @@ std::expected<void, std::string> validate(const Document& document)
 
     std::set<std::string_view> ids;
     for (const auto& block : document.blocks) {
+        if (document.kind == SheetKind::Module && !canExport(block) &&
+            !std::holds_alternative<Routine>(block.content) && !std::holds_alternative<Global>(block.content) &&
+            !std::holds_alternative<Comment>(block.content))
+            return std::unexpected("Modules contain functions, types, globals, and comments.");
+        if (block.exported && (document.kind != SheetKind::Module || !canExport(block)))
+            return std::unexpected("Only module functions and types can be exported.");
         if (document.kind == SheetKind::Types) {
             const auto* method = std::get_if<Routine>(&block.content);
             if (!std::holds_alternative<Record>(block.content) && !std::holds_alternative<Enum>(block.content) &&
@@ -291,12 +366,28 @@ std::expected<void, std::string> validate(const Project& project)
         return std::unexpected("A project must have a name and an ID.");
     std::set<std::string_view> files;
     for (const auto& file : project.sheets) {
-        if (!sheetKind(file) ||
+        if (!sheetKind(file) || sheetKind(file) == SheetKind::Module ||
             file.find_first_of("<>:\"/\\|?*") != std::string::npos ||
             file.find('\0') != std::string::npos || !files.insert(file).second) {
             return std::unexpected("Project sheets must be distinct .flow or .types files in the project folder.");
         }
     }
+    const auto invalid = [](std::string_view path, bool asset) {
+        if (path.empty() || path.starts_with('/') || path.find_first_of("<>:\"\\|?*") != path.npos ||
+            path.find('\0') != path.npos)
+            return true;
+        if (!asset)
+            return sheetKind(path) != SheetKind::Module;
+        return path.starts_with("../") || path.find("/../") != path.npos || path.ends_with("/..") ||
+            path == "." || path == "..";
+    };
+    std::set<std::string_view> imports;
+    for (const auto& file : project.imports)
+        if (invalid(file, false) || !imports.insert(file).second)
+            return std::unexpected("Project imports must be distinct relative .module paths.");
+    for (const auto& file : project.assets)
+        if (invalid(file, true) || sheetKind(file) || !files.insert(file).second)
+            return std::unexpected("Project assets must be distinct files inside the project folder.");
     return {};
 }
 

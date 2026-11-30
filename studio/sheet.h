@@ -47,6 +47,9 @@ public:
     void addBlock(BlockContent content);
     void addCondition();
     void editBlock(BlockContent content);
+    void setExported(bool exported);
+    void editDetails(bool enabled, bool inverted, std::string description, std::string notes);
+    void addModuleImport(std::string path);
     void removeBlock();
     void copyBlocks() const;
     void cutBlocks();

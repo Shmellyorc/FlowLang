@@ -1,0 +1,15 @@
+{
+    "format": "flowlang.project",
+    "version": 1,
+    "id": "inventory-audit-project",
+    "name": "Inventory Audit",
+    "sheets": [
+        "main.flow"
+    ],
+    "imports": [
+        "../json-inventory/Inventory.module"
+    ],
+    "assets": [
+        "inventory.json"
+    ]
+}

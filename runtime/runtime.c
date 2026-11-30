@@ -109,3 +109,10 @@ void flow_range_step_error(void)
     fputs("FlowLang runtime error: A For loop step must be nonzero.\n", stderr);
     exit(EXIT_FAILURE);
 }
+
+void flow_outcome_error(int field)
+{
+    fputs(field == 2 ? "FlowLang runtime error: This result has no error. Check IsOk before reading Error.\n"
+                     : "FlowLang runtime error: This value is absent. Check HasValue or IsOk before reading Value.\n", stderr);
+    exit(EXIT_FAILURE);
+}

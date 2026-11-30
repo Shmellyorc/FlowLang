@@ -6,5 +6,11 @@
     "sheets": [
         "main.flow",
         "report.flow"
+    ],
+    "imports": [
+        "Inventory.module"
+    ],
+    "assets": [
+        "inventory.json"
     ]
 }

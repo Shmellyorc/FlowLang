@@ -297,23 +297,25 @@ DebuggerPanel::DebuggerPanel(QWidget* parent) : QWidget(parent)
     locals_ = new QTreeWidget(views);
     styleTree(*locals_, "debugLocals", {tr("Name"), tr("Value"), tr("Type")});
     variables->addWidget(locals_);
-    auto* watches = area(tr("Watches"));
-    watchTree_ = new QTreeWidget(views);
-    styleTree(*watchTree_, "debugWatches", {tr("Expression"), tr("Value")});
+    watchPanel_ = new QWidget(this);
+    auto* watches = new QVBoxLayout(watchPanel_);
+    watches->setContentsMargins(7, 5, 7, 5);
+    watchTree_ = new QTreeWidget(watchPanel_);
+    styleTree(*watchTree_, "debugWatches", {tr("Expression"), tr("Value"), tr("Type")});
     watchTree_->setRootIsDecorated(false);
     watches->addWidget(watchTree_);
     auto* edits = new QHBoxLayout;
-    watchInput_ = new QLineEdit(views);
+    watchInput_ = new QLineEdit(watchPanel_);
     watchInput_->setObjectName("debugWatchInput");
     watchInput_->setPlaceholderText(tr("Expression"));
-    auto* add = new QPushButton(tr("Add"), views);
+    auto* add = new QPushButton(tr("Add"), watchPanel_);
     add->setObjectName("addDebugWatch");
-    auto* remove = new QPushButton(tr("Remove"), views);
+    auto* remove = new QPushButton(tr("Remove"), watchPanel_);
     edits->addWidget(watchInput_, 1);
     edits->addWidget(add);
     edits->addWidget(remove);
     watches->addLayout(edits);
-    views->setSizes({200, 340, 340});
+    views->setSizes({230, 490});
 
     connect(stack_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
         selectFrame(item ? stack_->indexOfTopLevelItem(item) : -1);
@@ -444,17 +446,19 @@ void DebuggerPanel::updateWatches()
     }
     for (const auto& expression : watches_) {
         QString value;
+        QString type;
         if (stack_->currentItem()) {
             const auto syntax = parseExpression(expression.toStdString());
             if (!syntax) {
                 value = QString::fromStdString(syntax.error());
             } else if (const auto result = evaluate(*syntax, bindings)) {
                 value = displayed(*result);
+                type = result->kind;
             } else {
                 value = result.error();
             }
         }
-        auto* row = new QTreeWidgetItem(watchTree_, {expression, value});
+        auto* row = new QTreeWidgetItem(watchTree_, {expression, value, type});
         row->setToolTip(1, value);
     }
     if (selected >= 0)

@@ -5,6 +5,9 @@
 #include <QByteArray>
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
+
+#include <functional>
 
 namespace flow::storage {
 
@@ -24,6 +27,14 @@ QJsonObject encode(const Document& document);
 std::expected<Document, QString> decodeDocument(const QJsonObject& object);
 std::expected<Document, QString> readDocument(const QString& path);
 std::expected<Project, QString> readProject(const QString& path);
+struct Sources {
+    std::vector<Document> documents;
+    QStringList paths;
+    QStringList assets;
+};
+using ReadSheet = std::function<std::expected<Document, QString>(const QString&)>;
+std::expected<Sources, QString> loadSources(const QString& projectPath, const Project& project,
+                                           const ReadSheet& read = readDocument);
 std::expected<void, QString> write(const QString& path, const Document& document);
 std::expected<void, QString> write(const QString& path, const Project& project);
 std::expected<void, QString> writeBytes(const QString& path, const QByteArray& data);

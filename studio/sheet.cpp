@@ -144,7 +144,8 @@ void distinctName(Block& block, std::vector<Block>& siblings)
 
 enum CellRole {
     KindRole = Qt::UserRole + 1, LabelRole, CodeRole, GlyphRole, EventNumberRole,
-    AddActionTargetRole, InitializerRole, EmptyInitializerRole, OperandRole, BreakpointRole, ExecutionRole, TypeMemberOwnerRole
+    AddActionTargetRole, InitializerRole, EmptyInitializerRole, OperandRole, BreakpointRole, ExecutionRole, TypeMemberOwnerRole,
+    DisabledRole
 };
 
 enum class CellKind { Empty, Comment, Declaration, Event, Action, AddAction };
@@ -215,6 +216,8 @@ public:
         }
 
         painter->save();
+        if (index.data(DisabledRole).toBool())
+            painter->setOpacity(painter->opacity() * 0.52);
         painter->setClipRect(clip);
         painter->setRenderHint(QPainter::Antialiasing);
         painter->setPen(QPen(border, selected ? 1.5 : 1.0));
@@ -584,6 +587,21 @@ void tag(QTreeWidgetItem& item, const std::string& id, int column = 0)
     item.setData(column, Qt::UserRole, display(id));
 }
 
+void markBehavior(QTreeWidgetItem& row, const Block& block)
+{
+    row.setData(0, DisabledRole, block.disabled);
+    QStringList details{row.toolTip(0).isEmpty() ? row.text(0) : row.toolTip(0)};
+    if (block.disabled)
+        details.append(QObject::tr("Disabled"));
+    if (block.inverted)
+        details.append(QObject::tr("Inverted condition"));
+    if (!block.description.empty())
+        details.append(display(block.description));
+    if (!block.notes.empty())
+        details.append(display(block.notes));
+    row.setToolTip(0, details.join('\n'));
+}
+
 void showCondition(QTreeWidgetItem& row, const Block& condition)
 {
     const auto& comparison = std::get<Compare>(condition.content);
@@ -592,6 +610,7 @@ void showCondition(QTreeWidgetItem& row, const Block& condition)
     tag(row, condition.id);
     row.setText(0, QObject::tr("Compare %1").arg(code));
     formatCell(row, 0, CellKind::Event, Icon::Compare, QObject::tr("Compare"), code);
+    markBehavior(row, condition);
 }
 
 bool emptyString(const Global& variable)
@@ -681,6 +700,7 @@ void showAction(QTreeWidgetItem& row, const Block& action)
         row.setData(0, EmptyInitializerRole, empty);
         row.setToolTip(0, row.text(0));
     }
+    markBehavior(row, action);
 }
 
 } // namespace
@@ -971,6 +991,8 @@ void Sheet::refresh(std::string_view selection)
             row.setText(0, tr("On Application Start"));
             formatCell(row, 0, CellKind::Event, Icon::Flag, row.text(0));
         }
+        if (!std::holds_alternative<Compare>(block.content))
+            markBehavior(row, block);
         if (routine) {
             for (const auto& parameter : routine->parameters) {
                 auto* child = new QTreeWidgetItem(&row);
@@ -992,6 +1014,7 @@ void Sheet::refresh(std::string_view selection)
                 tag(*child, statement.id);
                 child->setText(0, display(comment->text));
                 formatCell(*child, 0, CellKind::Comment, Icon::Comment, child->text(0));
+                markBehavior(*child, statement);
             } else {
                 self(self, *child, statement);
             }
@@ -1331,6 +1354,38 @@ void Sheet::editBlock(BlockContent content)
     }
 }
 
+void Sheet::setExported(bool exported)
+{
+    auto after = document_;
+    const auto selected = selectedId();
+    if (auto* block = findBlock(after, selected); block && canExport(*block)) {
+        block->exported = exported;
+        change(std::move(after), selected, tr("Change module export"));
+    }
+}
+
+void Sheet::editDetails(bool enabled, bool inverted, std::string description, std::string notes)
+{
+    auto after = document_;
+    const auto selected = selectedId();
+    if (auto* block = findBlock(after, selected)) {
+        block->disabled = canDisable(*block) && !enabled;
+        block->inverted = canInvert(*block) && inverted;
+        block->description = std::move(description);
+        block->notes = std::move(notes);
+        change(std::move(after), selected, tr("Edit block details"));
+    }
+}
+
+void Sheet::addModuleImport(std::string path)
+{
+    if (document_.kind != SheetKind::Module || std::ranges::find(document_.imports, path) != document_.imports.end())
+        return;
+    auto after = document_;
+    after.imports.push_back(std::move(path));
+    change(std::move(after), selectedId(), tr("Import module"));
+}
+
 void Sheet::copyBlocks() const
 {
     const auto blocks = selectedBlocks(document_, selectedIds(), true);
@@ -1409,6 +1464,8 @@ void Sheet::pasteBlocks()
     std::vector<std::string> ids;
     for (auto& item : *decoded) {
         auto& block = item.block;
+        if (after.kind != SheetKind::Module)
+            block.exported = false;
         assignNewIds(block);
         auto placement = Placement::After;
         auto* owner = findBlock(after, container);

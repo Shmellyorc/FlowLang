@@ -40,6 +40,14 @@ QString configuredClang()
     const auto configured = qEnvironmentVariable("FLOWLANG_CLANG");
     if (!configured.isEmpty())
         return configured;
+#ifdef Q_OS_WIN
+    const auto name = QStringLiteral("clang.exe");
+#else
+    const auto name = QStringLiteral("clang");
+#endif
+    const auto bundled = QDir(QCoreApplication::applicationDirPath()).filePath(name);
+    if (QFileInfo(bundled).isExecutable())
+        return bundled;
     const auto builtWith = QString::fromUtf8(FLOWLANG_CLANG_PATH);
     if (QFileInfo(builtWith).isExecutable())
         return builtWith;
@@ -59,9 +67,12 @@ QString archiveAt(const QDir& kit, const QString& stem)
 QDir installedKit(const PublishTarget& target)
 {
     auto dir = QDir(QCoreApplication::applicationDirPath());
-    if (dir.dirName() == "MacOS")
+    if (dir.dirName() == "MacOS") {
+        const QDir resources(dir.filePath("../Resources/share/flowlang/kits/" + readable(target.id)));
+        if (resources.exists())
+            return resources;
         dir.cd("../../..");
-    else
+    } else
         dir.cdUp();
     return QDir(dir.filePath("share/flowlang/kits/" + readable(target.id)));
 }
@@ -153,11 +164,9 @@ QString destinationFor(const PublishTarget& target, QString path)
     return QFileInfo(path).absoluteFilePath();
 }
 
-bool canPublishTo(const QString& destination, const QString& manifest, const Project& project)
+bool canPublishTo(const QString& destination, const QString& manifest, const QStringList& sourcePaths)
 {
     const QFileInfo file(destination);
-    const QFileInfo projectFile(manifest);
-    const auto folder = projectFile.absoluteDir();
     const auto existing = file.canonicalFilePath();
     const auto same = [&](const QString& source) {
         const QFileInfo candidate(source);
@@ -169,9 +178,7 @@ bool canPublishTo(const QString& destination, const QString& manifest, const Pro
         return file.absoluteFilePath().compare(candidate.absoluteFilePath(), casing) == 0 ||
             (!existing.isEmpty() && existing.compare(candidate.canonicalFilePath(), casing) == 0);
     };
-    return !file.isSymLink() && !file.isDir() && !same(manifest) && std::ranges::none_of(project.sheets, [&](const auto& sheet) {
-        return same(folder.filePath(readable(sheet)));
-    });
+    return !file.isSymLink() && !file.isDir() && !same(manifest) && std::ranges::none_of(sourcePaths, same);
 }
 
 std::expected<StagedPublish, QString> prepare(const Program& program, const PublishTarget& target,

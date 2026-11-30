@@ -38,6 +38,8 @@ const LibraryBlock blocks[] {
     {BlockKind::ElseIf, "Conditions", "Else If", Icon::Compare, false},
     {BlockKind::Else, "Conditions", "Else", Icon::Compare, false},
     {BlockKind::Condition, "Conditions", "Comparison Condition", Icon::Compare, false},
+    {BlockKind::HasValue, "Conditions", "If Optional Has Value", Icon::Compare, false},
+    {BlockKind::IsOk, "Conditions", "If Result Succeeded", Icon::Compare, false},
     {BlockKind::Repeat, "Loops", "Repeat", Icon::Redo, false},
     {BlockKind::While, "Loops", "While", Icon::Redo, false},
     {BlockKind::For, "Loops", "For", Icon::Redo, false},
@@ -50,6 +52,8 @@ const LibraryBlock blocks[] {
     {BlockKind::Struct, "Types", "Struct", Icon::Panels, false},
     {BlockKind::ValueStruct, "Types", "Value Struct", Icon::Panels, false},
     {BlockKind::Enum, "Types", "Enum", Icon::Panels, false},
+    {BlockKind::Optional, "Types", "Declare Optional Value", Icon::Text, true},
+    {BlockKind::Result, "Types", "Declare Result", Icon::Text, true},
     {BlockKind::Array, "Collections", "Declare Array", Icon::Panels, true, true},
     {BlockKind::List, "Collections", "Declare List", Icon::Panels, true, true},
     {BlockKind::Dictionary, "Collections", "Declare Dictionary", Icon::Panels, true, true},
@@ -78,6 +82,24 @@ DeclaredType typeFor(std::string_view name)
     if (const auto builtin = builtinType(name))
         return *builtin;
     return std::string(name);
+}
+
+DeclaredType importedType(const DeclaredType& type, const std::string& module)
+{
+    const auto* name = std::get_if<std::string>(&type);
+    if (!name)
+        return type;
+    if (const auto outcome = outcomeTypeName(*name)) {
+        const auto value = std::string(typeName(importedType(typeFor(outcome->value), module)));
+        if (outcome->error.empty())
+            return "Optional<" + value + ">";
+        return "Result<" + value + ", " + std::string(typeName(importedType(typeFor(outcome->error), module))) + ">";
+    }
+    if (const auto collection = collectionTypeName(*name))
+        return std::string(collectionName(collection->kind)) + "<" +
+            (collection->kind == CollectionKind::Dictionary ? "string, " : "") +
+            std::string(typeName(importedType(typeFor(collection->element), module))) + ">";
+    return name->find('.') == name->npos ? module + "." + *name : *name;
 }
 
 void eventScope(const Block& block, Scope& names, bool& loop, bool& routine)
@@ -131,7 +153,7 @@ bool findScope(const Block& block, std::string_view id, Scope& names, bool& loop
     for (const auto& child : block.children) {
         if (findScope(child, id, scoped, inLoop, inRoutine))
             return keep();
-        if (const auto* local = std::get_if<Local>(&child.content))
+        if (const auto* local = std::get_if<Local>(&child.content); local && !child.disabled)
             addVariable(scoped, {local->declaration.name, local->declaration.type});
     }
     return block.id == id && keep();
@@ -171,6 +193,8 @@ void addTypes(QComboBox& combo, const SheetSymbols& symbols, bool allowVoid)
         combo.addItem(QStringLiteral("Dictionary<string, %1>").arg(type));
         combo.addItem(QStringLiteral("Stack<%1>").arg(type));
         combo.addItem(QStringLiteral("Queue<%1>").arg(type));
+        combo.addItem(QStringLiteral("Optional<%1>").arg(type));
+        combo.addItem(QStringLiteral("Result<%1, string>").arg(type));
     }
 }
 
@@ -230,6 +254,10 @@ std::optional<BlockContent> makeBlock(BlockKind kind)
     case BlockKind::SetItem: return CollectionUpdate{CollectionOperation::Set, "items", "0", "0"};
     case BlockKind::RemoveItem: return CollectionUpdate{CollectionOperation::Remove, "items", "0", {}};
     case BlockKind::ClearCollection: return CollectionUpdate{CollectionOperation::Clear, "items", {}, {}};
+    case BlockKind::Optional: return Local{{"maybeValue", std::string("Optional<i64>"), "None()"}};
+    case BlockKind::Result: return Local{{"result", std::string("Result<string, string>"), "Ok(\"\")"}};
+    case BlockKind::HasValue: return Compare{"maybeValue.HasValue", Comparison::Equal, "true"};
+    case BlockKind::IsOk: return Compare{"result.IsOk", Comparison::Equal, "true"};
     }
     return std::nullopt;
 }
@@ -238,25 +266,62 @@ SheetSymbols symbolsAt(std::span<const Document> documents, std::string_view doc
 {
     SheetSymbols result;
     Scope variables;
+    const auto active = std::ranges::find(documents, document, &Document::id);
+    if (active == documents.end())
+        return result;
     for (const auto& sheet : documents) {
+        const bool sameModule = sheet.module == active->module;
+        if (!sameModule && (sheet.module.empty() || !importsModule(*active, sheet.module)))
+            continue;
         for (const auto& block : sheet.blocks) {
-            if (const auto* global = std::get_if<Global>(&block.content))
-                addVariable(variables, {global->name, global->type});
-            else if (const auto* record = std::get_if<Record>(&block.content))
-                result.records.push_back(*record);
-            else if (const auto* enumeration = std::get_if<Enum>(&block.content))
-                result.enums.push_back(*enumeration);
-            else if (const auto* routine = std::get_if<Routine>(&block.content))
-                result.routines.push_back(*routine);
+            const auto exportedOwner = [&](const std::string& owner) {
+                return !owner.empty() && std::ranges::any_of(sheet.blocks, [&](const Block& candidate) {
+                    const auto* record = std::get_if<Record>(&candidate.content);
+                    return record && candidate.exported && record->name == owner;
+                });
+            };
+            if (const auto* global = std::get_if<Global>(&block.content)) {
+                if (sameModule)
+                    addVariable(variables, {global->name, global->type});
+            }
+            else if (const auto* record = std::get_if<Record>(&block.content); record && (sameModule || block.exported)) {
+                auto copy = *record;
+                if (!sameModule) {
+                    copy.name = sheet.module + "." + copy.name;
+                    for (auto& field : copy.fields)
+                        field.type = importedType(field.type, sheet.module);
+                }
+                result.records.push_back(std::move(copy));
+            } else if (const auto* enumeration = std::get_if<Enum>(&block.content); enumeration && (sameModule || block.exported)) {
+                result.enums.push_back({sameModule ? enumeration->name : sheet.module + "." + enumeration->name, enumeration->members});
+            } else if (const auto* routine = std::get_if<Routine>(&block.content);
+                       routine && (sameModule || block.exported || exportedOwner(routine->owner))) {
+                auto signature = *routine;
+                if (!sameModule) {
+                    if (signature.owner.empty())
+                        signature.name = sheet.module + "." + signature.name;
+                    else
+                        signature.owner = sheet.module + "." + signature.owner;
+                    signature.result = importedType(signature.result, sheet.module);
+                    for (auto& parameter : signature.parameters)
+                        parameter.type = importedType(parameter.type, sheet.module);
+                }
+                result.routines.push_back({std::move(signature), sheet.id, block.id});
+            }
         }
     }
-    const auto active = std::ranges::find(documents, document, &Document::id);
-    if (active != documents.end() && !selected.empty())
+    if (!selected.empty())
         for (const auto& block : active->blocks)
             if (findScope(block, selected, variables, result.inLoop, result.inRoutine))
                 break;
     for (const auto& [name, item] : variables) {
         result.variables.push_back(item);
+        if (const auto outcome = outcomeTypeName(typeName(item.type))) {
+            result.variables.push_back({name + (outcome->error.empty() ? ".HasValue" : ".IsOk"), Type::Boolean});
+            result.variables.push_back({name + ".Value", typeFor(outcome->value)});
+            if (!outcome->error.empty())
+                result.variables.push_back({name + ".Error", typeFor(outcome->error)});
+        }
         const auto record = std::ranges::find(result.records, typeName(item.type), &Record::name);
         if (record != result.records.end())
             for (const auto& field : record->fields)
@@ -268,13 +333,13 @@ SheetSymbols symbolsAt(std::span<const Document> documents, std::string_view doc
 std::vector<Callable> callableTargets(const SheetSymbols& symbols)
 {
     std::vector<Callable> result;
-    for (const auto& routine : symbols.routines) {
+    for (const auto& [routine, document, block] : symbols.routines) {
         if (routine.owner.empty()) {
-            result.push_back({routine.name, routine});
+            result.push_back({routine.name, routine, document, block});
         } else {
             for (const auto& variable : symbols.variables)
                 if (typeName(variable.type) == routine.owner)
-                    result.push_back({variable.name + "." + routine.name, routine});
+                    result.push_back({variable.name + "." + routine.name, routine, document, block});
         }
     }
     return result;
@@ -320,7 +385,8 @@ std::optional<BlockContent> editDefinition(QWidget* parent, BlockContent content
     if (routine) {
         if (selectOwner || !routine->owner.empty()) {
             for (const auto& value : symbols.records)
-                owner->addItem(QString::fromStdString(value.name));
+                if (validIdentifier(value.name))
+                    owner->addItem(QString::fromStdString(value.name));
             owner->setCurrentText(QString::fromStdString(routine->owner));
             form->addRow(QObject::tr("Struct"), owner);
         } else {

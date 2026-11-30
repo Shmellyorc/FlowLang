@@ -137,7 +137,7 @@ static int file_exists(FlowValue path)
 #endif
 }
 
-static FlowValue read_file(FlowValue path)
+static FlowValue read_file(FlowValue path, const char** error)
 {
     const PathCharacter* name = native_path(path);
 #ifdef _WIN32
@@ -145,8 +145,10 @@ static FlowValue read_file(FlowValue path)
 #else
     FILE* file = name ? fopen(name, "rb") : NULL;
 #endif
-    if (!file)
-        fail("File.ReadText could not open the file.");
+    if (!file) {
+        *error = "Could not open the input file.";
+        return (FlowValue){0};
+    }
     size_t used = 0;
     size_t capacity = 4096;
     char* buffer = text_buffer(capacity);
@@ -164,8 +166,10 @@ static FlowValue read_file(FlowValue path)
     }
     const int failed = ferror(file);
     fclose(file);
-    if (failed)
-        fail("File.ReadText could not read the file.");
+    if (failed) {
+        *error = "Could not read the input file.";
+        return (FlowValue){0};
+    }
     buffer[used] = 0;
     return string(buffer, used);
 }
@@ -325,7 +329,18 @@ void flow_standard_call(int builtin, const FlowValue* arguments, FlowValue* resu
     case FLOW_MATH_SQRT: output = number(sqrt(real(left))); break;
     case FLOW_MATH_ROUND: output = number(round(real(left))); break;
     case FLOW_FILE_EXISTS: output.bits = file_exists(left); break;
-    case FLOW_FILE_READ_TEXT: output = read_file(left); break;
+    case FLOW_FILE_READ_TEXT:
+    case FLOW_FILE_TRY_READ_TEXT: {
+        const char* error = NULL;
+        output = read_file(left, &error);
+        if (error && builtin == FLOW_FILE_READ_TEXT)
+            fail(error);
+        if (error)
+            output = string(error, strlen(error));
+        else
+            output.bits = 1;
+        break;
+    }
     case FLOW_FILE_WRITE_TEXT: output.bits = write_file(left, right); break;
     case FLOW_PATH_JOIN: {
         const char* name = right.data;
@@ -353,9 +368,17 @@ void flow_standard_call(int builtin, const FlowValue* arguments, FlowValue* resu
         output = copy_text(bytes + first, (size_t)left.length - first);
         break;
     }
-    case FLOW_JSON_PARSE: {
-        yyjson_doc* doc = yyjson_read_opts((char*)bytes, (size_t)left.length, 0, &json_allocator, NULL);
-        output.data = doc ? json_handle(doc, yyjson_doc_get_root(doc)) : NULL;
+    case FLOW_JSON_PARSE:
+    case FLOW_JSON_TRY_PARSE: {
+        yyjson_read_err error;
+        yyjson_doc* doc = yyjson_read_opts((char*)bytes, (size_t)left.length, 0, &json_allocator, &error);
+        if (doc) {
+            output.bits = 1;
+            output.data = json_handle(doc, yyjson_doc_get_root(doc));
+        } else if (builtin == FLOW_JSON_TRY_PARSE) {
+            const char* details = error.msg ? error.msg : "Invalid JSON.";
+            output = string(details, strlen(details));
+        }
         break;
     }
     case FLOW_JSON_IS_VALID: output.bits = value != NULL; break;

@@ -1,0 +1,217 @@
+{
+    "format": "flowlang.module",
+    "version": 3,
+    "id": "inventory-module",
+    "name": "Inventory",
+    "imports": [],
+    "blocks": [
+        {
+            "id": "api",
+            "kind": "comment",
+            "text": "Shared inventory loading and row validation"
+        },
+        {
+            "id": "load-items",
+            "kind": "routine",
+            "name": "LoadItems",
+            "owner": "",
+            "result": "Result<List<json>, string>",
+            "exported": true,
+            "parameters": [
+                {
+                    "name": "path",
+                    "type": "string"
+                }
+            ],
+            "actions": [
+                {
+                    "id": "file-missing",
+                    "kind": "compare",
+                    "left": "File.Exists(path)",
+                    "operator": "==",
+                    "right": "false",
+                    "actions": [
+                        {
+                            "id": "missing",
+                            "kind": "return",
+                            "value": "Err(\"inventory.json was not found.\")"
+                        }
+                    ]
+                },
+                {
+                    "id": "input",
+                    "kind": "local",
+                    "name": "input",
+                    "type": "Result<string, string>",
+                    "initializer": "File.TryReadText(path)"
+                },
+                {
+                    "id": "read-failed",
+                    "kind": "compare",
+                    "left": "input.IsOk",
+                    "operator": "==",
+                    "right": "false",
+                    "actions": [
+                        {
+                            "id": "read-error",
+                            "kind": "return",
+                            "value": "Err(input.Error)"
+                        }
+                    ]
+                },
+                {
+                    "id": "document",
+                    "kind": "local",
+                    "name": "document",
+                    "type": "Result<json, string>",
+                    "initializer": "Json.TryParse(input.Value)"
+                },
+                {
+                    "id": "parse-failed",
+                    "kind": "compare",
+                    "left": "document.IsOk",
+                    "operator": "==",
+                    "right": "false",
+                    "actions": [
+                        {
+                            "id": "parse-error",
+                            "kind": "return",
+                            "value": "Err(Text.Concat(\"Invalid inventory JSON. \", document.Error))"
+                        }
+                    ]
+                },
+                {
+                    "id": "items",
+                    "kind": "local",
+                    "name": "items",
+                    "type": "json",
+                    "initializer": "Json.Get(document.Value, \"items\")"
+                },
+                {
+                    "id": "items-invalid",
+                    "kind": "compare",
+                    "left": "Json.IsArray(items)",
+                    "operator": "==",
+                    "right": "false",
+                    "actions": [
+                        {
+                            "id": "items-error",
+                            "kind": "return",
+                            "value": "Err(\"Inventory must contain an items array.\")"
+                        }
+                    ]
+                },
+                {
+                    "id": "loaded",
+                    "kind": "return",
+                    "value": "Ok(Json.Items(items))"
+                }
+            ]
+        },
+        {
+            "id": "read-name",
+            "kind": "routine",
+            "name": "ReadName",
+            "owner": "",
+            "result": "Optional<string>",
+            "exported": true,
+            "parameters": [
+                {
+                    "name": "entry",
+                    "type": "json"
+                }
+            ],
+            "actions": [
+                {
+                    "id": "read-name-value",
+                    "kind": "local",
+                    "name": "value",
+                    "type": "json",
+                    "initializer": "Json.Get(entry, \"name\")"
+                },
+                {
+                    "id": "is-string",
+                    "kind": "compare",
+                    "left": "Json.IsString(value)",
+                    "operator": "==",
+                    "right": "true",
+                    "actions": [
+                        {
+                            "id": "name-present",
+                            "kind": "return",
+                            "value": "Some(Json.String(value))"
+                        }
+                    ]
+                },
+                {
+                    "id": "name-absent",
+                    "kind": "return",
+                    "value": "None()"
+                }
+            ]
+        },
+        {
+            "id": "read-quantity",
+            "kind": "routine",
+            "name": "ReadQuantity",
+            "owner": "",
+            "result": "Result<i64, string>",
+            "exported": true,
+            "parameters": [
+                {
+                    "name": "entry",
+                    "type": "json"
+                }
+            ],
+            "actions": [
+                {
+                    "id": "read-quantity-value",
+                    "kind": "local",
+                    "name": "value",
+                    "type": "json",
+                    "initializer": "Json.Get(entry, \"quantity\")"
+                },
+                {
+                    "id": "is-integer",
+                    "kind": "compare",
+                    "left": "Json.IsInteger(value)",
+                    "operator": "==",
+                    "right": "false",
+                    "actions": [
+                        {
+                            "id": "not-integer",
+                            "kind": "return",
+                            "value": "Err(\"Quantity must be an integer.\")"
+                        }
+                    ]
+                },
+                {
+                    "id": "quantity",
+                    "kind": "local",
+                    "name": "quantity",
+                    "type": "i64",
+                    "initializer": "Json.Integer(value)"
+                },
+                {
+                    "id": "is-negative",
+                    "kind": "compare",
+                    "left": "quantity",
+                    "operator": "<",
+                    "right": "0",
+                    "actions": [
+                        {
+                            "id": "negative",
+                            "kind": "return",
+                            "value": "Err(\"Quantity must be nonnegative.\")"
+                        }
+                    ]
+                },
+                {
+                    "id": "quantity-valid",
+                    "kind": "return",
+                    "value": "Ok(quantity)"
+                }
+            ]
+        }
+    ]
+}

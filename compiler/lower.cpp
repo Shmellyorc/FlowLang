@@ -92,14 +92,14 @@ llvm::BasicBlock* Emitter::block(const char* name)
 
 void Emitter::debugEnter(std::size_t function)
 {
-    if (!program_.debugPoints.empty())
+    if (program_.profile || !program_.debugPoints.empty())
         builder_.CreateCall(module_.getOrInsertFunction("flow_debug_enter", builder_.getVoidTy(),
             builder_.getInt64Ty()), {builder_.getInt64(function)});
 }
 
 void Emitter::debugLeave()
 {
-    if (!program_.debugPoints.empty())
+    if (program_.profile || !program_.debugPoints.empty())
         builder_.CreateCall(module_.getOrInsertFunction("flow_debug_leave", builder_.getVoidTy()));
 }
 
@@ -302,11 +302,27 @@ llvm::Value* Emitter::standardCall(const Operation& operation, ValueType type, c
         builder_.getInt32Ty(), pointer, pointer), {builder_.getInt32(operation.index), input, output});
     if (type == Type::Void)
         return nullptr;
-    if (type == Type::String) {
+    const auto stringOutput = [&]() {
         auto* data = builder_.CreateLoad(pointer, builder_.CreateStructGEP(slot, output, 1));
         auto* length = builder_.CreateLoad(integer, builder_.CreateStructGEP(slot, output, 2));
         return builder_.CreateInsertValue(builder_.CreateInsertValue(llvm::PoisonValue::get(string_), data, 0), length, 1);
+    };
+    if (type.isRecord() && program_.records[type.index].outcome) {
+        auto* bits = builder_.CreateLoad(integer, builder_.CreateStructGEP(slot, output, 0));
+        auto* ok = builder_.CreateICmpNE(bits, builder_.getInt64(0));
+        const auto& fields = program_.records[type.index].fields;
+        llvm::Value* value = fields[1] == Type::String ? stringOutput() :
+            builder_.CreateLoad(pointer, builder_.CreateStructGEP(slot, output, 1));
+        auto* error = stringOutput();
+        auto* layout = layouts_[type.index];
+        llvm::Value* result = builder_.CreateInsertValue(llvm::Constant::getNullValue(layout), ok, 0);
+        result = builder_.CreateInsertValue(result,
+            builder_.CreateSelect(ok, value, llvm::Constant::getNullValue(value->getType())), 1);
+        return builder_.CreateInsertValue(result,
+            builder_.CreateSelect(ok, llvm::Constant::getNullValue(string_), error), 2);
     }
+    if (type == Type::String)
+        return stringOutput();
     if (type == Type::Json || type.isCollection())
         return builder_.CreateLoad(pointer, builder_.CreateStructGEP(slot, output, 1));
     auto* bits = builder_.CreateLoad(integer, builder_.CreateStructGEP(slot, output, 0));
@@ -526,6 +542,13 @@ llvm::Value* Emitter::emit(const Expression& expression)
     std::vector<llvm::Value*> values;
     for (const auto& operand : operation.operands)
         values.push_back(emit(operand));
+    if (op == Opcode::Outcome) {
+        llvm::Value* result = llvm::Constant::getNullValue(layouts_[type.index]);
+        const auto field = unsigned(operation.index);
+        if (field == 1)
+            result = builder_.CreateInsertValue(result, builder_.getTrue(), 0);
+        return field != 0 ? builder_.CreateInsertValue(result, values.front(), field) : result;
+    }
     if (op == Opcode::Construct) {
         auto* layout = layouts_[operation.index];
         if (program_.records[operation.index].byValue) {
@@ -573,7 +596,19 @@ llvm::Value* Emitter::emit(const Expression& expression)
     }
     if (op == Opcode::Member) {
         const auto field = unsigned(operation.index);
-        if (program_.records[operandType.index].byValue)
+        const auto& record = program_.records[operandType.index];
+        if (record.outcome && field != 0) {
+            auto* valid = block("outcome.present");
+            auto* invalid = block("outcome.absent");
+            auto* ok = builder_.CreateExtractValue(values[0], 0);
+            builder_.CreateCondBr(field == 1 ? ok : builder_.CreateNot(ok), valid, invalid);
+            builder_.SetInsertPoint(invalid);
+            builder_.CreateCall(module_.getOrInsertFunction("flow_outcome_error", builder_.getVoidTy(),
+                builder_.getInt32Ty()), {builder_.getInt32(field)});
+            builder_.CreateUnreachable();
+            builder_.SetInsertPoint(valid);
+        }
+        if (record.byValue)
             return builder_.CreateExtractValue(values[0], field);
         auto* pointer = builder_.CreateStructGEP(layouts_[operandType.index], values[0], field);
         return builder_.CreateLoad(nativeType(type), pointer);
@@ -634,6 +669,29 @@ void Emitter::printValue(ValueType type, llvm::Value* value, int depth)
         consoleText(literal(dictionary ? "}" : "]"));
     } else if (type.isRecord()) {
         const auto& record = program_.records[type.index];
+        if (record.outcome) {
+            auto* success = block("outcome.print.present");
+            auto* failure = block("outcome.print.absent");
+            auto* end = block("outcome.print.end");
+            const bool optional = record.fields.size() == 2;
+            builder_.CreateCondBr(builder_.CreateExtractValue(value, 0), success, failure);
+            builder_.SetInsertPoint(success);
+            consoleText(literal(optional ? "Some(" : "Ok("));
+            printValue(record.fields[1], builder_.CreateExtractValue(value, 1), depth + 1);
+            consoleText(literal(")"));
+            builder_.CreateBr(end);
+            builder_.SetInsertPoint(failure);
+            if (optional) {
+                consoleText(literal("None"));
+            } else {
+                consoleText(literal("Err("));
+                printValue(record.fields[2], builder_.CreateExtractValue(value, 2), depth + 1);
+                consoleText(literal(")"));
+            }
+            builder_.CreateBr(end);
+            builder_.SetInsertPoint(end);
+            return;
+        }
         consoleText(literal("{"));
         for (std::size_t i = 0; i < record.fields.size(); ++i) {
             if (i)

@@ -20,6 +20,7 @@ void flow_add_root(void* address, uint64_t size);
 void flow_remove_root(void* address, uint64_t size);
 void flow_division_error(int overflow);
 void flow_range_step_error(void);
+void flow_outcome_error(int field);
 void* flow_collection_new(uint64_t stride, int dictionary);
 int64_t flow_collection_count(void* object);
 void* flow_collection_append(void* object);

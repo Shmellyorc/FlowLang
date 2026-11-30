@@ -18,7 +18,7 @@ struct StagedPublish {
 };
 
 QString destinationFor(const PublishTarget& target, QString path);
-bool canPublishTo(const QString& destination, const QString& manifest, const Project& project);
+bool canPublishTo(const QString& destination, const QString& manifest, const QStringList& sourcePaths);
 std::expected<StagedPublish, QString> prepare(const Program& program, const PublishTarget& target,
                                               const QString& destination, const QString& kits = {});
 std::expected<void, QString> install(const StagedPublish& staged);

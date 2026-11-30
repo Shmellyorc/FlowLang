@@ -1,7 +1,9 @@
 #include "document/storage.h"
 
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -62,6 +64,28 @@ QString text(std::string_view value)
     return QString::fromUtf8(value);
 }
 
+QJsonArray stringList(const std::vector<std::string>& values)
+{
+    QJsonArray list;
+    for (const auto& value : values)
+        list.append(text(value));
+    return list;
+}
+
+bool readStrings(const QJsonValue& value, std::vector<std::string>& result)
+{
+    if (value.isUndefined())
+        return true;
+    if (!value.isArray())
+        return false;
+    for (const auto& item : value.toArray()) {
+        if (!item.isString() || item.toString().isEmpty() || item.toString().contains(QChar(u'\0')))
+            return false;
+        result.push_back(item.toString().toStdString());
+    }
+    return true;
+}
+
 QJsonArray encodeParameters(const std::vector<Parameter>& parameters)
 {
     QJsonArray result;
@@ -80,6 +104,16 @@ void encodeVariable(QJsonObject& object, const Global& variable)
 QJsonObject encodeBlock(const Block& block)
 {
     QJsonObject result{{"id", text(block.id)}};
+    if (block.exported)
+        result["exported"] = true;
+    if (block.disabled)
+        result["disabled"] = true;
+    if (block.inverted)
+        result["inverted"] = true;
+    if (!block.description.empty())
+        result["description"] = text(block.description);
+    if (!block.notes.empty())
+        result["notes"] = text(block.notes);
     if (const auto* item = std::get_if<Comment>(&block.content)) {
         result["kind"] = "comment";
         result["text"] = text(item->text);
@@ -326,7 +360,17 @@ std::expected<Block, QString> decodeBlock(const QJsonValue& value, int version)
     auto content = decodeContent(object, version);
     if (!content)
         return std::unexpected(QStringLiteral("Invalid or unsupported block '%1'.").arg(object["kind"].toString()));
-    Block result{std::move(id), std::move(*content), {}, {}};
+    for (const auto* flag : {"exported", "disabled", "inverted"})
+        if (object.contains(flag) && !object[flag].isBool())
+            return std::unexpected(QStringLiteral("A block has an invalid %1 flag.").arg(QString::fromLatin1(flag)));
+    for (const auto* label : {"description", "notes"})
+        if (object.contains(label) && !object[label].isString())
+            return std::unexpected(QStringLiteral("A block has invalid %1 text.").arg(QString::fromLatin1(label)));
+    Block result{std::move(id), std::move(*content), {}, {}, object["exported"].toBool()};
+    result.disabled = object["disabled"].toBool();
+    result.inverted = object["inverted"].toBool();
+    result.description = object["description"].toString().toStdString();
+    result.notes = object["notes"].toString().toStdString();
     if (isEvent(result) && !object["actions"].isArray())
         return std::unexpected(QStringLiteral("An event is missing its actions."));
     const auto decodeList = [&](const char* key, std::vector<Block>& output) -> std::expected<void, QString> {
@@ -386,23 +430,40 @@ QJsonObject encode(const Document& document)
     for (const auto& block : document.blocks)
         blocks.append(encodeBlock(block));
     int version = schemaVersion;
-    if (document.kind == SheetKind::Types || std::ranges::any_of(document.blocks, requiresTypedSheet))
+    if (document.kind != SheetKind::Flow || std::ranges::any_of(document.blocks, requiresTypedSheet))
         version = typedSheetVersion;
     else if (std::ranges::any_of(document.blocks, hasAdditionalConditions))
         version = conditionalSheetVersion;
-    return {{"format", document.kind == SheetKind::Types ? "flowlang.types" : "flowlang.sheet"}, {"version", version},
-            {"id", QString::fromStdString(document.id)}, {"blocks", blocks}};
+    const auto* format = document.kind == SheetKind::Module ? "flowlang.module" :
+        document.kind == SheetKind::Types ? "flowlang.types" : "flowlang.sheet";
+    QJsonObject result{{"format", format}, {"version", version}, {"id", text(document.id)}, {"blocks", blocks}};
+    if (document.kind == SheetKind::Module) {
+        result["name"] = text(document.module);
+        result["imports"] = stringList(document.imports);
+    }
+    if (!document.importedModules.empty())
+        result["resolvedImports"] = stringList(document.importedModules);
+    return result;
 }
 
 std::expected<Document, QString> decodeDocument(const QJsonObject& object)
 {
     const int version = object["version"].toInt();
     const bool types = hasHeader(object, "flowlang.types", version);
-    if (version < (types ? typedSheetVersion : schemaVersion) || version > typedSheetVersion ||
-        (!types && !hasHeader(object, "flowlang.sheet", version)) || !object["blocks"].isArray()) {
+    const bool module = hasHeader(object, "flowlang.module", version);
+    if (version < (types || module ? typedSheetVersion : schemaVersion) || version > typedSheetVersion ||
+        (!types && !module && !hasHeader(object, "flowlang.sheet", version)) || !object["blocks"].isArray()) {
         return std::unexpected(QStringLiteral("Invalid or unsupported FlowLang source format."));
     }
-    Document result{object["id"].toString().toStdString(), {}, types ? SheetKind::Types : SheetKind::Flow};
+    Document result{object["id"].toString().toStdString(), {},
+        module ? SheetKind::Module : types ? SheetKind::Types : SheetKind::Flow};
+    if (module) {
+        result.module = object["name"].toString().toStdString();
+        if (result.module.empty() || !readStrings(object["imports"], result.imports))
+            return std::unexpected(QStringLiteral("Invalid module name or imports."));
+    }
+    if (!readStrings(object["resolvedImports"], result.importedModules))
+        return std::unexpected(QStringLiteral("Invalid resolved module imports."));
     for (const auto& item : object["blocks"].toArray()) {
         auto block = decodeBlock(item, version);
         if (!block)
@@ -438,9 +499,82 @@ std::expected<Project, QString> readProject(const QString& path)
             return std::unexpected(QStringLiteral("Invalid project sheet path."));
         project.sheets.push_back(file.toString().toStdString());
     }
+    if (!readStrings(object["imports"], project.imports))
+        return std::unexpected(QStringLiteral("Invalid project imports."));
+    if (!readStrings(object["assets"], project.assets))
+        return std::unexpected(QStringLiteral("Invalid project assets."));
     if (auto status = validate(project); !status)
         return std::unexpected(QString::fromStdString(status.error()));
     return project;
+}
+
+std::expected<Sources, QString> loadSources(const QString& projectPath, const Project& project, const ReadSheet& read)
+{
+    Sources sources;
+    QHash<QString, QString> loaded;
+    QHash<QString, QString> names;
+    QStringList chain;
+    const auto import = [&](const auto& self, const QDir& base, const std::string& name)
+        -> std::expected<QString, QString> {
+        const QFileInfo file(base.filePath(text(name)));
+        if (!QDir::isRelativePath(text(name)) || sheetKind(name) != SheetKind::Module)
+            return std::unexpected(QStringLiteral("Choose a relative .module path. %1").arg(text(name)));
+        const auto path = file.canonicalFilePath();
+        if (path.isEmpty())
+            return std::unexpected(QStringLiteral("Module not found. %1").arg(file.absoluteFilePath()));
+        if (chain.contains(path))
+            return std::unexpected(QStringLiteral("Circular module import. %1").arg((chain + QStringList{path}).join(" → ")));
+        if (const auto found = loaded.constFind(path); found != loaded.cend())
+            return *found;
+        if (chain.size() >= 64)
+            return std::unexpected(QStringLiteral("Module imports are nested too deeply. %1").arg(path));
+        auto document = read(path);
+        if (!document)
+            return std::unexpected(QStringLiteral("%1: %2").arg(path, document.error()));
+        const auto module = text(document->module);
+        if (document->kind != SheetKind::Module || module.isEmpty())
+            return std::unexpected(QStringLiteral("Expected a module at %1.").arg(path));
+        if (names.contains(module))
+            return std::unexpected(QStringLiteral("Modules %1 and %2 both declare %3.").arg(names.value(module), path, module));
+        names.insert(module, path);
+        chain.append(path);
+        document->importedModules.clear();
+        for (const auto& dependency : document->imports) {
+            auto resolved = self(self, file.canonicalPath(), dependency);
+            if (!resolved)
+                return std::unexpected(QStringLiteral("%1: %2").arg(path, resolved.error()));
+            if (!importsModule(*document, resolved->toStdString()))
+                document->importedModules.push_back(resolved->toStdString());
+        }
+        chain.removeLast();
+        loaded.insert(path, module);
+        sources.paths.append(path);
+        sources.documents.push_back(std::move(*document));
+        return module;
+    };
+    const auto folder = QFileInfo(projectPath).absoluteDir();
+    for (const auto& name : project.assets)
+        sources.assets.append(folder.filePath(text(name)));
+    std::vector<std::string> imports;
+    for (const auto& name : project.imports) {
+        auto resolved = import(import, folder, name);
+        if (!resolved)
+            return std::unexpected(resolved.error());
+        if (std::ranges::find(imports, resolved->toStdString()) == imports.end())
+            imports.push_back(resolved->toStdString());
+    }
+    for (const auto& name : project.sheets) {
+        const auto path = folder.filePath(text(name));
+        if (QFileInfo(path).isSymLink())
+            return std::unexpected(QStringLiteral("Source sheet links are unsupported. %1").arg(path));
+        auto document = read(path);
+        if (!document)
+            return std::unexpected(QStringLiteral("%1: %2").arg(path, document.error()));
+        document->importedModules = imports;
+        sources.paths.append(path);
+        sources.documents.push_back(std::move(*document));
+    }
+    return sources;
 }
 
 std::expected<void, QString> writeBytes(const QString& path, const QByteArray& data)
@@ -464,12 +598,13 @@ std::expected<void, QString> write(const QString& path, const Project& project)
 {
     if (auto status = validate(project); !status)
         return std::unexpected(QString::fromStdString(status.error()));
-    QJsonArray sheets;
-    for (const auto& file : project.sheets)
-        sheets.append(QString::fromStdString(file));
-    const QJsonObject object{{"format", "flowlang.project"}, {"version", schemaVersion},
+    QJsonObject object{{"format", "flowlang.project"}, {"version", schemaVersion},
         {"id", QString::fromStdString(project.id)}, {"name", QString::fromStdString(project.name)},
-        {"sheets", sheets}};
+        {"sheets", stringList(project.sheets)}};
+    if (!project.imports.empty())
+        object["imports"] = stringList(project.imports);
+    if (!project.assets.empty())
+        object["assets"] = stringList(project.assets);
     return writeBytes(path, QJsonDocument(object).toJson());
 }
 
