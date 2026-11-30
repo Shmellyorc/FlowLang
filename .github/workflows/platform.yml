@@ -1,0 +1,109 @@
+name: Native publishing
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 140
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, runner: ubuntu-24.04, qt-host: linux, qt-arch: linux_gcc_64, arch: x64, llvm-asset: LLVM-23.1.6-Linux-X64.tar.zst }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm, qt-host: linux_arm64, qt-arch: linux_gcc_arm64, arch: arm64, llvm-asset: LLVM-23.1.6-Linux-ARM64.tar.zst }
+          - { target: windows-x64, runner: windows-2022, qt-host: windows, qt-arch: win64_msvc2022_64, arch: x64, llvm-asset: clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.zst }
+          - { target: windows-arm64, runner: windows-11-arm, qt-host: windows_arm64, qt-arch: win64_msvc2022_arm64, arch: arm64, llvm-asset: clang+llvm-23.1.6-aarch64-pc-windows-msvc.tar.zst }
+          - { target: macos-x64, runner: macos-15-intel, qt-host: mac, qt-arch: clang_64, arch: x64 }
+          - { target: macos-arm64, runner: macos-15, qt-host: mac, qt-arch: clang_64, arch: arm64 }
+    env:
+      LLVM_VERSION: 23.1.6
+      QT_VERSION: 6.12.1
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch }}
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build zstd libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0
+      - name: Select the MSVC toolchain
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.arch }}
+      - name: Install Qt
+        shell: bash
+        env:
+          QT_HOST: ${{ matrix.qt-host }}
+          QT_ARCH: ${{ matrix.qt-arch }}
+        run: |
+          python -m pip install aqtinstall
+          python -m aqt install-qt "$QT_HOST" desktop "$QT_VERSION" "$QT_ARCH" --outputdir "$RUNNER_TEMP/qt"
+          qt_config=$(find "$RUNNER_TEMP/qt" -name Qt6Config.cmake -print -quit)
+          test -n "$qt_config"
+          qt_prefix=$(dirname "$(dirname "$(dirname "$(dirname "$qt_config")")")")
+          echo "QT_PREFIX=$qt_prefix" >> "$GITHUB_ENV"
+          echo "$qt_prefix/bin" >> "$GITHUB_PATH"
+      - name: Download a verified LLVM release
+        if: runner.os != 'macOS'
+        shell: bash
+        env:
+          LLVM_ASSET: ${{ matrix.llvm-asset }}
+        run: |
+          python tests/release_archive.py llvm/llvm-project "llvmorg-$LLVM_VERSION" "$LLVM_ASSET" "$RUNNER_TEMP/$LLVM_ASSET"
+          mkdir -p "$RUNNER_TEMP/llvm"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            /c/Windows/System32/tar.exe --strip-components=1 -xf "$RUNNER_TEMP/$LLVM_ASSET" -C "$RUNNER_TEMP/llvm"
+          else
+            tar --zstd --strip-components=1 -xf "$RUNNER_TEMP/$LLVM_ASSET" -C "$RUNNER_TEMP/llvm"
+          fi
+      - name: Restore macOS LLVM build
+        if: runner.os == 'macOS'
+        id: llvm-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llvm
+          key: llvm-${{ env.LLVM_VERSION }}-${{ matrix.target }}-clang-lld-v1
+      - name: Build the LLVM release on macOS
+        if: runner.os == 'macOS' && steps.llvm-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          asset="llvm-project-$LLVM_VERSION.src.tar.xz"
+          python tests/release_archive.py llvm/llvm-project "llvmorg-$LLVM_VERSION" "$asset" "$RUNNER_TEMP/$asset"
+          mkdir -p "$RUNNER_TEMP/llvm-source"
+          tar -xJf "$RUNNER_TEMP/$asset" --strip-components=1 -C "$RUNNER_TEMP/llvm-source"
+          cmake -S "$RUNNER_TEMP/llvm-source/llvm" -B "$RUNNER_TEMP/llvm-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/llvm" \
+            -DLLVM_TARGETS_TO_BUILD='X86;AArch64' -DLLVM_ENABLE_PROJECTS='clang;lld' \
+            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_BUILD_LLVM_DYLIB=ON -DLLVM_LINK_LLVM_DYLIB=ON
+          cmake --build "$RUNNER_TEMP/llvm-build" --target install --parallel 3
+      - name: Build Studio and the publishing tools
+        shell: bash
+        run: |
+          echo "$RUNNER_TEMP/llvm/bin" >> "$GITHUB_PATH"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX;$RUNNER_TEMP/llvm"
+          cmake --build build --parallel 3
+      - name: Test Studio and the published inventory
+        shell: bash
+        env:
+          PUBLISH_TARGET: ${{ matrix.target }}
+        run: |
+          ctest --test-dir build --output-on-failure
+          publisher=build/bin/flowlang
+          if [[ "$RUNNER_OS" == "Windows" ]]; then publisher="$publisher.exe"; fi
+          python tests/published_inventory.py --flowlang "$publisher" --target "$PUBLISH_TARGET" \
+            --artifacts "build/published/$PUBLISH_TARGET"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: json-inventory-${{ matrix.target }}
+          path: build/published/${{ matrix.target }}/
+          if-no-files-found: error

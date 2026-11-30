@@ -1,0 +1,63 @@
+{
+    "format": "flowlang.sheet",
+    "version": 3,
+    "id": "json-inventory-report",
+    "blocks": [
+        {
+            "id": "report-helpers",
+            "kind": "comment",
+            "text": "Format one low-stock entry"
+        },
+        {
+            "id": "format-restock",
+            "kind": "routine",
+            "name": "FormatRestockLine",
+            "owner": "",
+            "result": "string",
+            "parameters": [
+                {
+                    "name": "name",
+                    "type": "string"
+                },
+                {
+                    "name": "quantity",
+                    "type": "i64"
+                }
+            ],
+            "actions": [
+                {
+                    "id": "format-quantity-call",
+                    "kind": "local",
+                    "name": "formattedQuantity",
+                    "type": "string",
+                    "initializer": "FormatQuantity(quantity)"
+                },
+                {
+                    "id": "format-line-return",
+                    "kind": "return",
+                    "value": "Text.Concat(name, Text.Concat(\": \", Text.Concat(formattedQuantity, \"\\n\")))"
+                }
+            ]
+        },
+        {
+            "id": "format-quantity",
+            "kind": "routine",
+            "name": "FormatQuantity",
+            "owner": "",
+            "result": "string",
+            "parameters": [
+                {
+                    "name": "value",
+                    "type": "i64"
+                }
+            ],
+            "actions": [
+                {
+                    "id": "quantity-return",
+                    "kind": "return",
+                    "value": "Text.FromInteger(value)"
+                }
+            ]
+        }
+    ]
+}

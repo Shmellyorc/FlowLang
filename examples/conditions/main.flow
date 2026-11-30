@@ -1,0 +1,59 @@
+{
+    "blocks": [
+        {
+            "id": "856522c2-27b6-5565-9537-480f82a8dce8",
+            "kind": "comment",
+            "text": "Set the counter before evaluating sub-events"
+        },
+        {
+            "id": "c6366576-c926-5604-af06-ed417ec6bde3",
+            "initializer": "0",
+            "kind": "global",
+            "name": "counter",
+            "type": "i64"
+        },
+        {
+            "actions": [
+                {
+                    "id": "ec4f3a21-5fff-5c88-886d-827f43f340c2",
+                    "kind": "setGlobal",
+                    "name": "counter",
+                    "value": "10"
+                },
+                {
+                    "actions": [
+                        {
+                            "argument": "counter",
+                            "id": "503689d4-4969-50c2-a2fe-a40314cc319d",
+                            "kind": "consolePrint"
+                        },
+                        {
+                            "actions": [
+                                {
+                                    "argument": "\"The counter reached 10.\"",
+                                    "id": "1c8565f4-67ca-515f-bd5c-fe2db94455e5",
+                                    "kind": "consolePrint"
+                                }
+                            ],
+                            "id": "2284572e-b25d-5fdf-bd19-1764629d9a10",
+                            "kind": "compare",
+                            "left": "counter",
+                            "operator": "==",
+                            "right": "10"
+                        }
+                    ],
+                    "id": "a2c9647a-4333-5577-ab5e-a54f7bd18be5",
+                    "kind": "compare",
+                    "left": "counter",
+                    "operator": ">=",
+                    "right": "10"
+                }
+            ],
+            "id": "4b4f7adf-46ac-5c08-89c9-24f829cc677a",
+            "kind": "applicationStart"
+        }
+    ],
+    "format": "flowlang.sheet",
+    "id": "9293255a-4be1-5887-ad52-3e95d8636e4b",
+    "version": 1
+}

@@ -1,0 +1,10 @@
+{
+    "format": "flowlang.project",
+    "id": "collections-workshop",
+    "name": "Collections Workshop",
+    "sheets": [
+        "main.flow",
+        "inventory.types"
+    ],
+    "version": 1
+}

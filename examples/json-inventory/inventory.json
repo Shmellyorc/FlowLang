@@ -1,0 +1,28 @@
+{
+    "items": [
+        {
+            "name": "Pencils",
+            "quantity": 3
+        },
+        {
+            "name": "Markers",
+            "quantity": 12
+        },
+        {
+            "name": "Paper clips",
+            "quantity": 0
+        },
+        {
+            "name": "Notebooks",
+            "quantity": 6
+        },
+        {
+            "name": "Invalid entry",
+            "quantity": "unknown"
+        },
+        {
+            "quantity": 2
+        },
+        null
+    ]
+}

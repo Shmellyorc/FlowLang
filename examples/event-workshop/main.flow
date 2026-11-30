@@ -1,0 +1,271 @@
+{
+    "blocks": [
+        {
+            "id": "counter-global",
+            "initializer": "Counter(10)",
+            "kind": "global",
+            "name": "counter",
+            "type": "Counter"
+        },
+        {
+            "id": "multiplier-global",
+            "initializer": "2.0",
+            "kind": "global",
+            "name": "factor",
+            "type": "f32"
+        },
+        {
+            "id": "bonus-global",
+            "initializer": "8",
+            "kind": "global",
+            "name": "bonus",
+            "type": "i64"
+        },
+        {
+            "id": "flag-global",
+            "initializer": "true",
+            "kind": "global",
+            "name": "enabled",
+            "type": "bool"
+        },
+        {
+            "id": "types-comment",
+            "kind": "comment",
+            "text": "Managed structs, value copies and typed methods"
+        },
+        {
+            "fields": [
+                {
+                    "name": "value",
+                    "type": "i64"
+                }
+            ],
+            "id": "counter-type",
+            "kind": "struct",
+            "name": "Counter"
+        },
+        {
+            "fields": [
+                {
+                    "name": "x",
+                    "type": "f32"
+                },
+                {
+                    "name": "y",
+                    "type": "f32"
+                }
+            ],
+            "id": "point-type",
+            "kind": "valueStruct",
+            "name": "Point"
+        },
+        {
+            "actions": [
+                {
+                    "id": "method-update",
+                    "kind": "setVariable",
+                    "operation": "increase",
+                    "target": "self.value",
+                    "value": "amount"
+                }
+            ],
+            "id": "add-method",
+            "kind": "routine",
+            "name": "add",
+            "owner": "Counter",
+            "parameters": [
+                {
+                    "name": "amount",
+                    "type": "i64"
+                }
+            ],
+            "result": "void"
+        },
+        {
+            "actions": [
+                {
+                    "id": "scaled-return",
+                    "kind": "return",
+                    "value": "Point(self.x * factor, self.y * factor)"
+                }
+            ],
+            "id": "scaled-method",
+            "kind": "routine",
+            "name": "scaled",
+            "owner": "Point",
+            "parameters": [
+                {
+                    "name": "factor",
+                    "type": "f32"
+                }
+            ],
+            "result": "Point"
+        },
+        {
+            "actions": [
+                {
+                    "id": "scale-return",
+                    "kind": "return",
+                    "value": "base * multiplier"
+                }
+            ],
+            "id": "scale-function",
+            "kind": "routine",
+            "name": "scale",
+            "owner": "",
+            "parameters": [
+                {
+                    "name": "base",
+                    "type": "f32"
+                },
+                {
+                    "name": "multiplier",
+                    "type": "f32"
+                }
+            ],
+            "result": "f32"
+        },
+        {
+            "id": "run-comment",
+            "kind": "comment",
+            "text": "Startup, temporary variables and loops"
+        },
+        {
+            "actions": [
+                {
+                    "id": "alias-local",
+                    "initializer": "counter",
+                    "kind": "local",
+                    "name": "alias",
+                    "type": "Counter"
+                },
+                {
+                    "id": "step-local",
+                    "initializer": "5",
+                    "kind": "local",
+                    "name": "step",
+                    "type": "i64"
+                },
+                {
+                    "arguments": [
+                        "step"
+                    ],
+                    "id": "invoke-add",
+                    "kind": "invoke",
+                    "target": "alias.add"
+                },
+                {
+                    "argument": "counter.value",
+                    "id": "print-counter",
+                    "kind": "consolePrint"
+                },
+                {
+                    "id": "point-local",
+                    "initializer": "Point(1.25, 2.5)",
+                    "kind": "local",
+                    "name": "original",
+                    "type": "Point"
+                },
+                {
+                    "id": "value-copy",
+                    "initializer": "original",
+                    "kind": "local",
+                    "name": "copy",
+                    "type": "Point"
+                },
+                {
+                    "id": "change-copy",
+                    "kind": "setVariable",
+                    "operation": "set",
+                    "target": "copy.x",
+                    "value": "9.0"
+                },
+                {
+                    "argument": "original.x",
+                    "id": "print-original",
+                    "kind": "consolePrint"
+                },
+                {
+                    "argument": "copy.x",
+                    "id": "print-copy",
+                    "kind": "consolePrint"
+                },
+                {
+                    "argument": "original.scaled(factor).y",
+                    "id": "print-scaled",
+                    "kind": "consolePrint"
+                },
+                {
+                    "argument": "scale(factor, 3.0)",
+                    "id": "print-function",
+                    "kind": "consolePrint"
+                },
+                {
+                    "argument": "false && (1 / 0 > 0)",
+                    "id": "print-short-circuit",
+                    "kind": "consolePrint"
+                },
+                {
+                    "id": "total-local",
+                    "initializer": "0",
+                    "kind": "local",
+                    "name": "total",
+                    "type": "i64"
+                },
+                {
+                    "actions": [
+                        {
+                            "id": "iteration-local",
+                            "initializer": "iteration",
+                            "kind": "local",
+                            "name": "current",
+                            "type": "i64"
+                        },
+                        {
+                            "id": "sum",
+                            "kind": "setVariable",
+                            "operation": "increase",
+                            "target": "total",
+                            "value": "current"
+                        }
+                    ],
+                    "count": "4",
+                    "id": "repeat",
+                    "index": "iteration",
+                    "kind": "repeat"
+                },
+                {
+                    "actions": [
+                        {
+                            "id": "increment",
+                            "kind": "setVariable",
+                            "operation": "increase",
+                            "target": "total",
+                            "value": "1"
+                        }
+                    ],
+                    "id": "while",
+                    "kind": "while",
+                    "test": "total < 8"
+                },
+                {
+                    "actions": [
+                        {
+                            "argument": "total",
+                            "id": "print-total",
+                            "kind": "consolePrint"
+                        }
+                    ],
+                    "id": "results",
+                    "kind": "group",
+                    "name": "Results"
+                }
+            ],
+            "id": "start",
+            "kind": "applicationStart"
+        }
+    ],
+    "format": "flowlang.sheet",
+    "id": "workshop-main",
+    "version": 3
+}

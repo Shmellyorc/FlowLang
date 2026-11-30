@@ -1,0 +1,9 @@
+{
+    "format": "flowlang.project",
+    "id": "workshop-project",
+    "name": "Event Workshop",
+    "sheets": [
+        "main.flow"
+    ],
+    "version": 1
+}

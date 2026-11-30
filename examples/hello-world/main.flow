@@ -1,0 +1,30 @@
+{
+    "blocks": [
+        {
+            "id": "006aeeb1-c85d-55c0-ac6a-ad047928753a",
+            "kind": "comment",
+            "text": "Print a greeting at application startup"
+        },
+        {
+            "id": "834f946a-c72f-5c0e-a3cb-06ff43c2c668",
+            "initializer": "\"Hello, FlowLang!\"",
+            "kind": "global",
+            "name": "greeting",
+            "type": "string"
+        },
+        {
+            "actions": [
+                {
+                    "argument": "greeting",
+                    "id": "1ea53279-018b-5978-8017-e29699798543",
+                    "kind": "consolePrint"
+                }
+            ],
+            "id": "efcf6644-6744-5b4f-a89e-d4242fbf75fc",
+            "kind": "applicationStart"
+        }
+    ],
+    "format": "flowlang.sheet",
+    "id": "77536b42-8752-52e9-8336-39f01f9f2335",
+    "version": 1
+}

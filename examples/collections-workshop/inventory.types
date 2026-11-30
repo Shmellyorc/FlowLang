@@ -1,0 +1,75 @@
+{
+    "format": "flowlang.types",
+    "id": "flowlang.types-collections-workshop",
+    "version": 3,
+    "blocks": [
+        {
+            "id": "status",
+            "kind": "enum",
+            "name": "Status",
+            "members": [
+                "Ready",
+                "Sold"
+            ]
+        },
+        {
+            "id": "item",
+            "kind": "valueStruct",
+            "name": "Item",
+            "fields": [
+                {
+                    "name": "name",
+                    "type": "string"
+                },
+                {
+                    "name": "price",
+                    "type": "i64"
+                },
+                {
+                    "name": "status",
+                    "type": "Status"
+                }
+            ]
+        },
+        {
+            "id": "total",
+            "kind": "routine",
+            "name": "total",
+            "owner": "Item",
+            "result": "i64",
+            "parameters": [
+                {
+                    "name": "fee",
+                    "type": "i64"
+                }
+            ],
+            "actions": [
+                {
+                    "id": "return-total",
+                    "kind": "return",
+                    "value": "self.price + fee"
+                }
+            ]
+        },
+        {
+            "id": "print-label",
+            "kind": "routine",
+            "name": "printLabel",
+            "owner": "Item",
+            "result": "void",
+            "parameters": [
+                {
+                    "name": "label",
+                    "type": "string"
+                }
+            ],
+            "actions": [
+                {
+                    "id": "print-method-label",
+                    "kind": "consolePrint",
+                    "argument": "label"
+                }
+            ]
+        }
+    ]
+}

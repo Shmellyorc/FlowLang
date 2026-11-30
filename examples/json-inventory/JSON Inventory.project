@@ -1,0 +1,10 @@
+{
+    "format": "flowlang.project",
+    "version": 1,
+    "id": "json-inventory-project",
+    "name": "JSON Inventory",
+    "sheets": [
+        "main.flow",
+        "report.flow"
+    ]
+}

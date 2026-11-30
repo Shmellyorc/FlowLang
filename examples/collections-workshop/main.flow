@@ -1,0 +1,327 @@
+{
+    "format": "flowlang.sheet",
+    "id": "flowlang.sheet-collections-workshop",
+    "version": 3,
+    "blocks": [
+        {
+            "id": "headline",
+            "kind": "global",
+            "name": "headline",
+            "type": "string",
+            "initializer": ""
+        },
+        {
+            "id": "summary",
+            "kind": "global",
+            "name": "summary",
+            "type": "string",
+            "initializer": "Inventory report"
+        },
+        {
+            "id": "stock",
+            "kind": "global",
+            "name": "stock",
+            "type": "List<Item>",
+            "initializer": "List(Item(\"Pencil\", 3, Status.Ready))"
+        },
+        {
+            "id": "fixed",
+            "kind": "global",
+            "name": "fixed",
+            "type": "Array<i64>",
+            "initializer": "Array(4, 5)"
+        },
+        {
+            "id": "prices",
+            "kind": "global",
+            "name": "prices",
+            "type": "Dictionary<string, i64>",
+            "initializer": "Dictionary(\"pencil\", 3)"
+        },
+        {
+            "id": "start",
+            "kind": "applicationStart",
+            "actions": [
+                {
+                    "id": "blank-headline",
+                    "kind": "consolePrint",
+                    "argument": "headline"
+                },
+                {
+                    "id": "set-headline",
+                    "kind": "setGlobal",
+                    "name": "headline",
+                    "value": "Hello World"
+                },
+                {
+                    "id": "show-headline",
+                    "kind": "consolePrint",
+                    "argument": "headline"
+                },
+                {
+                    "id": "note",
+                    "kind": "local",
+                    "name": "note",
+                    "type": "string",
+                    "initializer": "Temporary text"
+                },
+                {
+                    "id": "show-note",
+                    "kind": "consolePrint",
+                    "argument": "note"
+                },
+                {
+                    "id": "copy-summary",
+                    "kind": "setVariable",
+                    "operation": "set",
+                    "target": "note",
+                    "value": "summary"
+                },
+                {
+                    "id": "show-summary-in-note",
+                    "kind": "consolePrint",
+                    "argument": "note"
+                },
+                {
+                    "id": "reset-note",
+                    "kind": "setVariable",
+                    "operation": "set",
+                    "target": "note",
+                    "value": "\"\""
+                },
+                {
+                    "id": "empty-note",
+                    "kind": "consolePrint",
+                    "argument": "note"
+                },
+                {
+                    "id": "example",
+                    "kind": "local",
+                    "name": "example",
+                    "type": "Item",
+                    "initializer": "Item(\"Pen\", 5, Status.Sold)"
+                },
+                {
+                    "id": "call-label",
+                    "kind": "invoke",
+                    "target": "example.printLabel",
+                    "arguments": [
+                        "Method argument"
+                    ]
+                },
+                {
+                    "id": "append-pen",
+                    "kind": "collectionUpdate",
+                    "operation": "append",
+                    "collection": "stock",
+                    "index": "",
+                    "value": "example"
+                },
+                {
+                    "id": "set-array-item",
+                    "kind": "collectionUpdate",
+                    "operation": "set",
+                    "collection": "fixed",
+                    "index": "0",
+                    "value": "8"
+                },
+                {
+                    "id": "show-array-item",
+                    "kind": "consolePrint",
+                    "argument": "fixed[0]"
+                },
+                {
+                    "id": "upsert-key",
+                    "kind": "collectionUpdate",
+                    "operation": "set",
+                    "collection": "prices",
+                    "index": "pen box",
+                    "value": "5"
+                },
+                {
+                    "id": "show-dictionary-item",
+                    "kind": "consolePrint",
+                    "argument": "prices[\"pen box\"]"
+                },
+                {
+                    "id": "show-key-present",
+                    "kind": "consolePrint",
+                    "argument": "prices.ContainsKey(\"pen box\")"
+                },
+                {
+                    "id": "remove-pencil",
+                    "kind": "collectionUpdate",
+                    "operation": "remove",
+                    "collection": "prices",
+                    "index": "pencil",
+                    "value": ""
+                },
+                {
+                    "id": "each-stock",
+                    "kind": "forEach",
+                    "collection": "stock",
+                    "item": "product",
+                    "index": "index",
+                    "actions": [
+                        {
+                            "id": "show-index",
+                            "kind": "consolePrint",
+                            "argument": "index"
+                        },
+                        {
+                            "id": "show-name",
+                            "kind": "consolePrint",
+                            "argument": "product.name"
+                        },
+                        {
+                            "id": "show-cost",
+                            "kind": "consolePrint",
+                            "argument": "product.total(2)"
+                        },
+                        {
+                            "id": "show-status",
+                            "kind": "consolePrint",
+                            "argument": "product.status"
+                        },
+                        {
+                            "id": "remove-first",
+                            "kind": "collectionUpdate",
+                            "operation": "remove",
+                            "collection": "stock",
+                            "index": "0",
+                            "value": ""
+                        }
+                    ]
+                },
+                {
+                    "id": "each-price",
+                    "kind": "forEach",
+                    "collection": "prices",
+                    "item": "price",
+                    "index": "key",
+                    "actions": [
+                        {
+                            "id": "show-key",
+                            "kind": "consolePrint",
+                            "argument": "key"
+                        },
+                        {
+                            "id": "show-price",
+                            "kind": "consolePrint",
+                            "argument": "price"
+                        }
+                    ]
+                },
+                {
+                    "id": "after-loops",
+                    "kind": "group",
+                    "name": "After iteration",
+                    "actions": [
+                        {
+                            "id": "show-leftovers",
+                            "kind": "consolePrint",
+                            "argument": "stock.Count"
+                        },
+                        {
+                            "id": "clear-prices",
+                            "kind": "collectionUpdate",
+                            "operation": "clear",
+                            "collection": "prices",
+                            "index": "",
+                            "value": ""
+                        },
+                        {
+                            "id": "show-price-count",
+                            "kind": "consolePrint",
+                            "argument": "prices.Count"
+                        }
+                    ]
+                },
+                {
+                    "id": "stack-and-queue",
+                    "kind": "group",
+                    "name": "Stack and queue ordering",
+                    "actions": [
+                        {
+                            "id": "pending",
+                            "kind": "local",
+                            "name": "pending",
+                            "type": "Queue<i64>",
+                            "initializer": "Queue(1, 2)"
+                        },
+                        {
+                            "id": "undoItems",
+                            "kind": "local",
+                            "name": "undoItems",
+                            "type": "Stack<string>",
+                            "initializer": "Stack(\"first\")"
+                        },
+                        {
+                            "id": "push-second",
+                            "kind": "collectionUpdate",
+                            "operation": "push",
+                            "collection": "undoItems",
+                            "index": "",
+                            "value": "second"
+                        },
+                        {
+                            "id": "peek-stack",
+                            "kind": "consolePrint",
+                            "argument": "undoItems.Peek()"
+                        },
+                        {
+                            "id": "pop-stack",
+                            "kind": "consolePrint",
+                            "argument": "undoItems.Pop()"
+                        },
+                        {
+                            "id": "first-stack",
+                            "kind": "consolePrint",
+                            "argument": "undoItems.Pop()"
+                        },
+                        {
+                            "id": "first-queue",
+                            "kind": "consolePrint",
+                            "argument": "pending.Dequeue()"
+                        },
+                        {
+                            "id": "wrap-queue",
+                            "kind": "collectionUpdate",
+                            "operation": "enqueue",
+                            "collection": "pending",
+                            "index": "",
+                            "value": "3"
+                        },
+                        {
+                            "id": "grow-queue",
+                            "kind": "collectionUpdate",
+                            "operation": "enqueue",
+                            "collection": "pending",
+                            "index": "",
+                            "value": "4"
+                        },
+                        {
+                            "id": "peek-queue",
+                            "kind": "consolePrint",
+                            "argument": "pending.Peek()"
+                        },
+                        {
+                            "id": "drain-queue",
+                            "kind": "forEach",
+                            "collection": "pending",
+                            "item": "queued",
+                            "index": "",
+                            "actions": [
+                                {
+                                    "id": "queue-order",
+                                    "kind": "consolePrint",
+                                    "argument": "queued"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}
