@@ -206,20 +206,6 @@ if(FLOWLANG_PORTABLE_STUDIO)
                 EXECUTABLE \"$<TARGET_FILE:FlowLangStudio>\"
                 GENERATE_QT_CONF NO_TRANSLATIONS INCLUDE_PLUGINS qoffscreen
                 ADDITIONAL_EXECUTABLES \"$<TARGET_FILE:flowlang-runner>\" \"$<TARGET_FILE:flowlang>\")
-            set(install_bin \"\${QT_DEPLOY_PREFIX}/${studio_bin}\")
-            file(GET_RUNTIME_DEPENDENCIES
-                EXECUTABLES \"\${install_bin}/flowlang-runner.exe\" \"\${install_bin}/flowlang.exe\"
-                    \"\${install_bin}/${clang_name}\" \"\${install_bin}/${lld_name}\"
-                DIRECTORIES \"${LLVM_TOOLS_BINARY_DIR}\"
-                PRE_EXCLUDE_REGEXES \"^[aA][pP][iI]-\" \"^[eE][xX][tT]-\"
-                POST_EXCLUDE_REGEXES \"[Ww]indows[/\\\\][Ss]ystem32\"
-                RESOLVED_DEPENDENCIES_VAR runtime_dlls)
-            foreach(runtime_dll IN LISTS runtime_dlls)
-                get_filename_component(folder \"\${runtime_dll}\" DIRECTORY)
-                if(folder STREQUAL \"${LLVM_TOOLS_BINARY_DIR}\")
-                    file(INSTALL \"\${runtime_dll}\" DESTINATION \"\${install_bin}\")
-                endif()
-            endforeach()
         ")
     else()
         set_target_properties(FlowLangStudio flowlang-runner flowlang PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
@@ -231,6 +217,14 @@ if(FLOWLANG_PORTABLE_STUDIO)
         ")
     endif()
     install(SCRIPT "${studio_deploy}")
+    if(WIN32)
+        # Qt's deployer stages Qt DLLs and plugins. LLVM's DLL CRT build also
+        # needs the compression and XML libraries from the matching Windows SDK.
+        install(DIRECTORY "${LLVM_TOOLS_BINARY_DIR}/" DESTINATION "${studio_bin}" FILES_MATCHING
+            PATTERN "zlib.dll" PATTERN "zstd.dll" PATTERN "libzstd.dll" PATTERN "libxml2.dll"
+            PATTERN "iconv.dll" PATTERN "charset.dll" PATTERN "liblzma.dll"
+            PATTERN "msvcp140*.dll" PATTERN "vcruntime140*.dll" PATTERN "concrt140.dll")
+    endif()
     if(APPLE)
         install(CODE [[
             execute_process(COMMAND /usr/bin/codesign --force --deep --sign -

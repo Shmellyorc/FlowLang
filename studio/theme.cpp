@@ -62,6 +62,7 @@ void applyTheme(QApplication& app, Theme theme)
         QMainWindow { background: @chrome; }
         QMainWindow::separator { background: @chrome; width: 5px; height: 5px; }
         QMainWindow::separator:hover { background: @accent; }
+        QWidget#studioMenuChrome { background: @chrome; border-bottom: 1px solid @line; }
         QMenuBar { background: @chrome; border-bottom: 1px solid @line; padding: 1px 3px; }
         QMenuBar::item { padding: 5px 10px; background: transparent; }
         QMenuBar::item:selected, QMenu::item:selected { background: @selection; }

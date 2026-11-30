@@ -604,7 +604,13 @@ void Window::sizeDefaultDocks()
 
 void Window::buildActions()
 {
-    auto* identity = new QWidget(this);
+    auto* chrome = new QWidget(this);
+    chrome->setObjectName("studioMenuChrome");
+    auto* chromeLayout = new QHBoxLayout(chrome);
+    chromeLayout->setContentsMargins(0, 0, 0, 0);
+    chromeLayout->setSpacing(0);
+    auto* identity = new QWidget(chrome);
+    identity->setFixedWidth(292);
     auto* identityLayout = new QHBoxLayout(identity);
     identityLayout->setContentsMargins(6, 0, 0, 0);
     identityLayout->setSpacing(5);
@@ -614,8 +620,11 @@ void Window::buildActions()
     brand_ = new QLabel(tr("FlowLang Studio"), identity);
     brand_->setObjectName("studioBrand");
     identityLayout->addWidget(brand_);
-    menuBar()->setNativeMenuBar(false);
-    menuBar()->setCornerWidget(identity, Qt::TopLeftCorner);
+    auto* studioMenu = new QMenuBar(chrome);
+    studioMenu->setNativeMenuBar(false);
+    chromeLayout->addWidget(identity);
+    chromeLayout->addWidget(studioMenu, 1);
+    setMenuWidget(chrome);
 
     auto* toolbar = addToolBar(tr("Main Toolbar"));
     toolbar->setObjectName("mainToolbar");
@@ -633,7 +642,7 @@ void Window::buildActions()
         return action;
     };
 
-    auto* file = menuBar()->addMenu(tr("&File"));
+    auto* file = studioMenu->addMenu(tr("&File"));
     add(file, tr("New Project"), "newProject", QKeySequence::New, &Window::newProject, Icon::File)->setIconText(tr("New"));
     add(file, tr("Open Project"), "openProject", QKeySequence::Open, &Window::openProject, Icon::Folder)->setIconText(tr("Open"));
     newSheetAction_ = file->addAction(icon(Icon::File), tr("New Event Sheet"), this, [this] { newSheet(SheetKind::Flow); });
@@ -672,7 +681,7 @@ void Window::buildActions()
     file->addAction(tr("Quit"), QKeySequence::Quit, this, &Window::close);
     toolbar->addSeparator();
 
-    auto* edit = menuBar()->addMenu(tr("&Edit"));
+    auto* edit = studioMenu->addMenu(tr("&Edit"));
     auto* undo = histories_.createUndoAction(this, tr("Undo"));
     auto* redo = histories_.createRedoAction(this, tr("Redo"));
     undo->setObjectName("undo");
@@ -711,7 +720,7 @@ void Window::buildActions()
     });
     toolbar->addSeparator();
 
-    auto* application = menuBar()->addMenu(tr("&Application"));
+    auto* application = studioMenu->addMenu(tr("&Application"));
     runAction_ = add(application, tr("Run"), "runProject", QKeySequence("F5"), &Window::run, Icon::Run);
     profileAction_ = application->addAction(tr("Profile Run"), this, [this] { startRun(false, true); });
     profileAction_->setObjectName("profileProject");
@@ -721,7 +730,7 @@ void Window::buildActions()
     buildAction_ = add(application, tr("Build"), "buildProject", {}, &Window::build, Icon::Build);
     publishAction_ = add(application, tr("Publish"), "publishProject", {}, &Window::publish, Icon::Publish);
 
-    auto* debug = menuBar()->addMenu(tr("&Debug"));
+    auto* debug = studioMenu->addMenu(tr("&Debug"));
     debugAction_ = add(debug, tr("Debug"), "debugProject", QKeySequence("F6"),
         [this] { startRun(true); }, Icon::Inspect);
     const auto command = [this, debug](const QString& title, const char* id, const char* command,
@@ -747,12 +756,12 @@ void Window::buildActions()
     });
     breakpointAction_->setObjectName("toggleBreakpoint");
 
-    auto* view = menuBar()->addMenu(tr("&View"));
+    auto* view = studioMenu->addMenu(tr("&View"));
     for (auto* dock : findChildren<QDockWidget*>())
         view->addAction(dock->toggleViewAction());
     view->addSeparator();
     view->addAction(tr("Reset Workspace Layout"), this, &Window::resetLayout);
-    auto* tools = menuBar()->addMenu(tr("&Tools"));
+    auto* tools = studioMenu->addMenu(tr("&Tools"));
     tools->addAction(tr("Register Project Asset…"), this, &Window::registerAsset);
     toolbar->addSeparator();
     auto* spacer = new QWidget(toolbar);
@@ -786,7 +795,7 @@ void Window::buildActions()
     if (auto* button = qobject_cast<QToolButton*>(toolbar->widgetForAction(settingsAction)))
         button->setToolButtonStyle(Qt::ToolButtonIconOnly);
 
-    auto* help = menuBar()->addMenu(tr("&Help"));
+    auto* help = studioMenu->addMenu(tr("&Help"));
     help->addAction(tr("About FlowLang Studio"), this, [this] {
         QMessageBox::about(this, tr("FlowLang Studio"), tr("FlowLang Studio %1").arg(FLOWLANG_VERSION));
     });
@@ -1666,10 +1675,9 @@ void Window::useProject(QString path, Project project)
     project_ = std::move(project);
     loadDebuggerSettings();
     setWindowTitle(tr("FlowLang Studio — %1").arg(text(project_.name)));
-    const auto label = brand_->fontMetrics().elidedText(windowTitle(), Qt::ElideRight, 285);
+    const auto label = brand_->fontMetrics().elidedText(windowTitle(), Qt::ElideRight, 238);
     brand_->setText(label);
-    brand_->setMinimumWidth(brand_->fontMetrics().horizontalAdvance(label) + 23);
-    menuBar()->cornerWidget(Qt::TopLeftCorner)->adjustSize();
+    brand_->setToolTip(windowTitle());
     output_->clear();
     problems_->clear();
     profileResults_->clear();

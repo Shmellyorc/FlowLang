@@ -23,7 +23,7 @@ Launch the resulting FlowLang Studio executable under `build/bin` or the macOS a
 
 ## Implementation status
 
-The editor-to-executable workflow includes project creation and reopening, tabbed sheets, atomic saving, undo and redo, condition and action editing, themes and dock preferences, Run, Build, and native Publish. Native GitHub Actions runs qualify Windows and Linux on x86-64 and ARM64, and macOS on Intel and Apple Silicon. Run the full platform workflow manually when validating a cross-platform change or a new set of downloads.
+The editor-to-executable workflow includes project creation and reopening, tabbed sheets, atomic saving, undo and redo, condition and action editing, themes and dock preferences, Run, Build, and native Publish. Native GitHub Actions runs qualify Windows and Linux on x86-64 and ARM64, and macOS on Intel and Apple Silicon. The manual platform workflow can check all six targets or just one operating system.
 
 The searchable Block Library groups actions and declarations by category and lists available project calls for the selected scope. Drag blocks between insertion edges to reorder them. Drop a compatible action, condition, sub-event, or comment onto an event to nest it. Undo restores the previous structure. Global declarations stay at the top of each sheet in consecutive rows.
 

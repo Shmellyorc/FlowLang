@@ -303,6 +303,10 @@ DebuggerPanel::DebuggerPanel(QWidget* parent) : QWidget(parent)
     watchTree_ = new QTreeWidget(watchPanel_);
     styleTree(*watchTree_, "debugWatches", {tr("Expression"), tr("Value"), tr("Type")});
     watchTree_->setRootIsDecorated(false);
+    watchTree_->header()->setStretchLastSection(false);
+    watchTree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    watchTree_->header()->resizeSection(1, 136);
+    watchTree_->header()->resizeSection(2, 83);
     watches->addWidget(watchTree_);
     auto* edits = new QHBoxLayout;
     watchInput_ = new QLineEdit(watchPanel_);
