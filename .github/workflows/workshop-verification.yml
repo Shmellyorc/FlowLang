@@ -1,7 +1,7 @@
 name: SDL Workshop native graphics
 on:
   push:
-    branches: [verify/sdl-workshop-macos]
+    branches: [verify/sdl-workshop-publish]
   workflow_dispatch:
 
 permissions:
@@ -47,7 +47,10 @@ jobs:
           cmake -S verification -B build "${args[@]}"
       - name: Link the native Workshop
         id: link
-        run: cmake --build build --config Release --parallel 4
+        shell: bash
+        run: |
+          cmake --build build --config Release --parallel 4 --target flow_runtime flow_engine_artifacts
+          python3 verification/link_macos.py "$VERIFY_TARGET" build
       - name: Test native ARM64 OpenGL on Linux
         if: runner.os == 'Linux'
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s '-screen 0 960x720x24' python3 verification/check.py build/workshop OpenGL

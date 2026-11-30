@@ -90,6 +90,8 @@
           "-framework",
           "CoreVideo",
           "-framework",
+          "CoreMedia",
+          "-framework",
           "Cocoa",
           "-framework",
           "IOKit",
@@ -133,6 +135,8 @@
         "linkArguments": [
           "-framework",
           "CoreVideo",
+          "-framework",
+          "CoreMedia",
           "-framework",
           "Cocoa",
           "-framework",
