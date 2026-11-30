@@ -38,6 +38,13 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.arch }}
+      - name: Restore Windows LLVM link dependencies
+        if: runner.os == 'Windows'
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/flowlang-vcpkg-cache
+          key: llvm-link-deps-${{ matrix.arch }}-windows-static-md-v1
       - name: Install the Windows LLVM link dependencies
         if: runner.os == 'Windows'
         shell: pwsh
@@ -49,10 +56,18 @@ jobs:
             $root = Split-Path (Get-Command vcpkg).Source
           }
           $triplet = "$env:TARGET_ARCH-windows-static-md"
+          $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $env:RUNNER_TEMP "flowlang-vcpkg-cache"
+          New-Item -ItemType Directory -Path $env:VCPKG_DEFAULT_BINARY_CACHE -Force | Out-Null
           & (Join-Path $root "vcpkg.exe") install "zlib:$triplet" "zstd:$triplet" "libxml2:$triplet"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "FLOWLANG_VCPKG_TOOLCHAIN=$(Join-Path $root 'scripts/buildsystems/vcpkg.cmake')" >> $env:GITHUB_ENV
           "FLOWLANG_VCPKG_TRIPLET=$triplet" >> $env:GITHUB_ENV
+      - name: Save Windows LLVM link dependencies
+        if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/flowlang-vcpkg-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Install Qt
         shell: bash
         env:

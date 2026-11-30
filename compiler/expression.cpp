@@ -1,8 +1,11 @@
 #include "compiler/expression.h"
 
+#include <llvm/ADT/APFloat.h>
+#include <llvm/ADT/StringRef.h>
+#include <llvm/Support/Error.h>
+
 #include <algorithm>
 #include <charconv>
-#include <cmath>
 #include <limits>
 
 namespace flow {
@@ -322,16 +325,14 @@ std::expected<Expression, std::string> readLiteral(const Syntax& value, std::opt
         value.kind == SyntaxKind::Decimal ? Type::F64 : Type::Integer;
     const auto* end = value.text.data() + value.text.size();
     if (isFloat(type)) {
-        if (type == Type::F32) {
-            float number{};
-            const auto [next, error] = std::from_chars(value.text.data(), end, number);
-            if (next == end && error == std::errc{} && std::isfinite(number))
-                return Expression{type, static_cast<double>(number)};
-        } else {
-            double number{};
-            const auto [next, error] = std::from_chars(value.text.data(), end, number);
-            if (next == end && error == std::errc{} && std::isfinite(number))
-                return Expression{type, number};
+        const bool single = type == Type::F32;
+        llvm::APFloat number(single ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble());
+        auto status = number.convertFromString(value.text, llvm::APFloat::rmNearestTiesToEven);
+        if (!status) {
+            llvm::consumeError(status.takeError());
+        } else if (number.isFinite() && !(*status & llvm::APFloat::opInvalidOp) &&
+                   !((*status & llvm::APFloat::opUnderflow) && number.isZero())) {
+            return Expression{type, single ? static_cast<double>(number.convertToFloat()) : number.convertToDouble()};
         }
         return std::unexpected("Floating-point literal is out of range or malformed.");
     }

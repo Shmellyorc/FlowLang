@@ -73,6 +73,10 @@ if(FLOWLANG_RUNTIME_ONLY)
 endif()
 
 find_package(Qt6 6.12.1 EXACT CONFIG REQUIRED COMPONENTS Widgets)
+if(WIN32)
+    # LLVM's Findzstd cannot distinguish a static zstd.lib from an import library.
+    find_package(zstd CONFIG QUIET)
+endif()
 find_package(LLVM 23.1.6 EXACT CONFIG REQUIRED)
 if(NOT LLVM_PACKAGE_VERSION STREQUAL "23.1.6")
     message(FATAL_ERROR "FlowLang requires the final LLVM 23.1.6 release.")
