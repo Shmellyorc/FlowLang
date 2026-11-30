@@ -73,7 +73,7 @@ if(MSVC)
     target_include_directories(gc PRIVATE "${libatomic_ops_SOURCE_DIR}/src")
 endif()
 
-add_library(flow_runtime runtime/runtime.c runtime/collection.c runtime/standard.c runtime/console.c
+add_library(flow_runtime runtime/runtime.c runtime/collection.c runtime/standard.c runtime/console.c runtime/events.c
     runtime/vendor/yyjson/yyjson.c)
 target_compile_definitions(flow_runtime PRIVATE YYJSON_READER_DEPTH_LIMIT=256 YYJSON_WRITER_DEPTH_LIMIT=256)
 if(WIN32)
@@ -103,10 +103,10 @@ find_program(FLOWLANG_CLANG NAMES clang clang.exe PATHS "${LLVM_TOOLS_BINARY_DIR
 add_library(flow_document document/document.cpp)
 target_include_directories(flow_document PUBLIC "${PROJECT_SOURCE_DIR}")
 
-add_library(flow_storage document/storage.cpp)
+add_library(flow_storage document/storage.cpp document/data.cpp)
 target_link_libraries(flow_storage PUBLIC flow_document Qt6::Core)
 
-add_library(flow_compiler compiler/analysis.cpp compiler/expression.cpp compiler/lower.cpp compiler/native.cpp compiler/target.cpp)
+add_library(flow_compiler compiler/analysis.cpp compiler/expression.cpp compiler/lower.cpp compiler/native.cpp compiler/refactor.cpp compiler/target.cpp)
 target_link_libraries(flow_compiler PUBLIC flow_document)
 target_compile_definitions(flow_compiler PRIVATE FLOWLANG_HOST_TARGET="${flowlang_target}")
 foreach(required_target IN ITEMS X86 AArch64)
@@ -135,7 +135,7 @@ find_package(Threads REQUIRED)
 add_executable(flowlang-runner execution/runner.cpp execution/debugger.cpp)
 target_link_libraries(flowlang-runner PRIVATE flow_storage flow_compiler flow_runtime Threads::Threads)
 
-add_library(flow_publish execution/publish.cpp)
+add_library(flow_publish execution/publish.cpp execution/bindings.cpp)
 target_link_libraries(flow_publish PUBLIC flow_storage flow_compiler)
 target_compile_definitions(flow_publish PRIVATE
     FLOWLANG_PUBLISH_KITS_DIR="${FLOWLANG_PUBLISH_KITS_DIR}"
@@ -149,11 +149,12 @@ add_dependencies(flow_publish flow_runtime)
 add_executable(flowlang execution/cli.cpp)
 target_link_libraries(flowlang PRIVATE flow_publish)
 
-add_library(flow_studio studio/window.cpp studio/sheet.cpp studio/theme.cpp studio/icons.cpp studio/catalog.cpp studio/expressionedit.cpp studio/inlineexpression.cpp studio/debugger.cpp)
+add_library(flow_studio studio/window.cpp studio/sheet.cpp studio/theme.cpp studio/icons.cpp studio/catalog.cpp studio/expressionedit.cpp studio/inlineexpression.cpp studio/debugger.cpp studio/profiler.cpp studio/dataeditor.cpp studio/materialeditor.cpp)
 set_target_properties(flow_studio PROPERTIES AUTOMOC ON)
 target_link_libraries(flow_studio PUBLIC Qt6::Widgets flow_document PRIVATE flow_publish)
 target_compile_definitions(flow_studio PRIVATE
     FLOWLANG_VERSION="${PROJECT_VERSION}"
+    FLOWLANG_EXAMPLES_PATH="${PROJECT_SOURCE_DIR}/examples"
     FLOWLANG_CLANG_PATH="${FLOWLANG_CLANG}"
     FLOWLANG_RUNNER_PATH="$<TARGET_FILE:flowlang-runner>"
     FLOWLANG_RUNTIME_ARCHIVE="$<TARGET_FILE:flow_runtime>"

@@ -1,0 +1,201 @@
+{
+  "format": "flowlang.sheet",
+  "version": 3,
+  "id": "engine-title",
+  "blocks": [
+    {
+      "id": "title",
+      "kind": "scene",
+      "name": "Title",
+      "actions": [
+        {
+          "id": "enter",
+          "kind": "sceneEnter",
+          "actions": [
+            {
+              "id": "print",
+              "kind": "consolePrint",
+              "argument": "\"Entered Title.\""
+            }
+          ]
+        },
+        {
+          "id": "update",
+          "kind": "sceneUpdate",
+          "actions": [
+            {
+              "id": "if",
+              "kind": "if",
+              "test": "!Engine2D.Poll() || Engine2D.Pressed(Engine2D.Key.Escape)",
+              "actions": [
+                {
+                  "id": "stop",
+                  "kind": "stopScenes"
+                }
+              ]
+            },
+            {
+              "id": "else",
+              "kind": "else",
+              "actions": [
+                {
+                  "id": "engine2d.clear",
+                  "kind": "invoke",
+                  "target": "Engine2D.Clear",
+                  "arguments": [
+                    "Engine2D.Color(20, 30, 47, 255)"
+                  ]
+                },
+                {
+                  "id": "engine2d.drawdebugtext",
+                  "kind": "invoke",
+                  "target": "Engine2D.DrawDebugText",
+                  "arguments": [
+                    "\"FLOWLANG SDL WORKSHOP\"",
+                    "52.0",
+                    "68.0",
+                    "ink"
+                  ]
+                },
+                {
+                  "id": "engine2d.drawdebugtext-2",
+                  "kind": "invoke",
+                  "target": "Engine2D.DrawDebugText",
+                  "arguments": [
+                    "\"N  New game\"",
+                    "52.0",
+                    "130.0",
+                    "ink"
+                  ]
+                },
+                {
+                  "id": "if-2",
+                  "kind": "if",
+                  "test": "hasSave",
+                  "actions": [
+                    {
+                      "id": "engine2d.drawdebugtext-3",
+                      "kind": "invoke",
+                      "target": "Engine2D.DrawDebugText",
+                      "arguments": [
+                        "$\"Enter  Continue in {resumeRoom}\"",
+                        "52.0",
+                        "155.0",
+                        "ink"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "engine2d.drawdebugtext-4",
+                  "kind": "invoke",
+                  "target": "Engine2D.DrawDebugText",
+                  "arguments": [
+                    "\"Esc  Quit\"",
+                    "52.0",
+                    "185.0",
+                    "ink"
+                  ]
+                },
+                {
+                  "id": "if-3",
+                  "kind": "if",
+                  "test": "Engine2D.Pressed(Engine2D.Key.N)",
+                  "actions": [
+                    {
+                      "id": "set-playing",
+                      "kind": "setVariable",
+                      "target": "playing",
+                      "value": "true",
+                      "operation": "set"
+                    },
+                    {
+                      "id": "set-opened",
+                      "kind": "setVariable",
+                      "target": "opened",
+                      "value": "Dictionary()",
+                      "operation": "set"
+                    },
+                    {
+                      "id": "set-inventory",
+                      "kind": "setVariable",
+                      "target": "inventory",
+                      "value": "Dictionary()",
+                      "operation": "set"
+                    },
+                    {
+                      "id": "to-workshop",
+                      "kind": "goToScene",
+                      "target": "Workshop"
+                    }
+                  ]
+                },
+                {
+                  "id": "if-4",
+                  "kind": "if",
+                  "test": "hasSave && Engine2D.Pressed(Engine2D.Key.Enter)",
+                  "actions": [
+                    {
+                      "id": "set-playing-2",
+                      "kind": "setVariable",
+                      "target": "playing",
+                      "value": "true",
+                      "operation": "set"
+                    },
+                    {
+                      "id": "if-5",
+                      "kind": "if",
+                      "test": "resumeRoom == \"Vault\"",
+                      "actions": [
+                        {
+                          "id": "to-vault",
+                          "kind": "goToScene",
+                          "target": "Vault"
+                        }
+                      ]
+                    },
+                    {
+                      "id": "if-6",
+                      "kind": "if",
+                      "test": "resumeRoom == \"Store\"",
+                      "actions": [
+                        {
+                          "id": "to-store",
+                          "kind": "goToScene",
+                          "target": "Store"
+                        }
+                      ]
+                    },
+                    {
+                      "id": "if-7",
+                      "kind": "if",
+                      "test": "resumeRoom == \"Workshop\"",
+                      "actions": [
+                        {
+                          "id": "to-workshop-2",
+                          "kind": "goToScene",
+                          "target": "Workshop"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "engine2d.present",
+                  "kind": "invoke",
+                  "target": "Engine2D.Present",
+                  "arguments": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "exit",
+          "kind": "sceneExit",
+          "actions": []
+        }
+      ]
+    }
+  ]
+}

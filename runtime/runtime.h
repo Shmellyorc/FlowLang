@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,6 +24,8 @@ void flow_range_step_error(void);
 void flow_outcome_error(int field);
 void* flow_collection_new(uint64_t stride, int dictionary);
 int64_t flow_collection_count(void* object);
+void* flow_byte_list_from(const void* data, size_t length);
+void flow_byte_list_copy(void* object, void* destination);
 void* flow_collection_append(void* object);
 void* flow_collection_at(void* object, int64_t index);
 void* flow_collection_lookup(void* object, const char* key, uint64_t length, int insert);

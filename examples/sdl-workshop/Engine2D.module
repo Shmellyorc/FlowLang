@@ -1,0 +1,781 @@
+{
+  "format": "flowlang.module",
+  "version": 3,
+  "id": "flowlang-engine2d-1",
+  "name": "Engine2D",
+  "native": {
+    "libraryVersion": "3.4.20",
+    "bindingVersion": "1",
+    "targets": [
+      {
+        "target": "linux-x64",
+        "library": "native/artifacts/linux-x64/libflow_engine_runtime.so",
+        "archives": [
+          "native/artifacts/linux-x64/libflow_engine_bridge.a",
+          "native/artifacts/linux-x64/libSDL3.a"
+        ],
+        "linkArguments": [
+          "-pthread",
+          "-ldl",
+          "-lm"
+        ]
+      },
+      {
+        "target": "linux-arm64",
+        "library": "native/artifacts/linux-arm64/libflow_engine_runtime.so",
+        "archives": [
+          "native/artifacts/linux-arm64/libflow_engine_bridge.a",
+          "native/artifacts/linux-arm64/libSDL3.a"
+        ],
+        "linkArguments": [
+          "-pthread",
+          "-ldl",
+          "-lm"
+        ]
+      },
+      {
+        "target": "windows-x64",
+        "library": "native/artifacts/windows-x64/flow_engine_runtime.dll",
+        "archives": [
+          "native/artifacts/windows-x64/flow_engine_bridge.lib",
+          "native/artifacts/windows-x64/SDL3-static.lib"
+        ],
+        "linkArguments": [
+          "-lkernel32",
+          "-luser32",
+          "-lgdi32",
+          "-lwinmm",
+          "-limm32",
+          "-lole32",
+          "-loleaut32",
+          "-lversion",
+          "-luuid",
+          "-ladvapi32",
+          "-lsetupapi",
+          "-lshell32",
+          "-ldinput8"
+        ]
+      },
+      {
+        "target": "windows-arm64",
+        "library": "native/artifacts/windows-arm64/flow_engine_runtime.dll",
+        "archives": [
+          "native/artifacts/windows-arm64/flow_engine_bridge.lib",
+          "native/artifacts/windows-arm64/SDL3-static.lib"
+        ],
+        "linkArguments": [
+          "-lkernel32",
+          "-luser32",
+          "-lgdi32",
+          "-lwinmm",
+          "-limm32",
+          "-lole32",
+          "-loleaut32",
+          "-lversion",
+          "-luuid",
+          "-ladvapi32",
+          "-lsetupapi",
+          "-lshell32",
+          "-ldinput8"
+        ]
+      },
+      {
+        "target": "macos-x64",
+        "library": "native/artifacts/macos-x64/libflow_engine_runtime.dylib",
+        "archives": [
+          "native/artifacts/macos-x64/libflow_engine_bridge.a",
+          "native/artifacts/macos-x64/libSDL3.a"
+        ],
+        "linkArguments": [
+          "-framework",
+          "CoreVideo",
+          "-framework",
+          "Cocoa",
+          "-framework",
+          "IOKit",
+          "-framework",
+          "ForceFeedback",
+          "-framework",
+          "Carbon",
+          "-framework",
+          "CoreAudio",
+          "-framework",
+          "AudioToolbox",
+          "-framework",
+          "AVFoundation",
+          "-framework",
+          "CoreBluetooth",
+          "-framework",
+          "CoreGraphics",
+          "-framework",
+          "CoreMotion",
+          "-framework",
+          "Foundation",
+          "-framework",
+          "GameController",
+          "-framework",
+          "Metal",
+          "-framework",
+          "QuartzCore",
+          "-Wl,-weak_framework,UniformTypeIdentifiers",
+          "-Wl,-weak_framework,CoreHaptics",
+          "-lobjc",
+          "-liconv"
+        ]
+      },
+      {
+        "target": "macos-arm64",
+        "library": "native/artifacts/macos-arm64/libflow_engine_runtime.dylib",
+        "archives": [
+          "native/artifacts/macos-arm64/libflow_engine_bridge.a",
+          "native/artifacts/macos-arm64/libSDL3.a"
+        ],
+        "linkArguments": [
+          "-framework",
+          "CoreVideo",
+          "-framework",
+          "Cocoa",
+          "-framework",
+          "IOKit",
+          "-framework",
+          "ForceFeedback",
+          "-framework",
+          "Carbon",
+          "-framework",
+          "CoreAudio",
+          "-framework",
+          "AudioToolbox",
+          "-framework",
+          "AVFoundation",
+          "-framework",
+          "CoreBluetooth",
+          "-framework",
+          "CoreGraphics",
+          "-framework",
+          "CoreMotion",
+          "-framework",
+          "Foundation",
+          "-framework",
+          "GameController",
+          "-framework",
+          "Metal",
+          "-framework",
+          "QuartzCore",
+          "-Wl,-weak_framework,UniformTypeIdentifiers",
+          "-Wl,-weak_framework,CoreHaptics",
+          "-lobjc",
+          "-liconv"
+        ]
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "id": "color",
+      "kind": "valueStruct",
+      "name": "Color",
+      "exported": true,
+      "fields": [
+        {
+          "name": "red",
+          "type": "u8"
+        },
+        {
+          "name": "green",
+          "type": "u8"
+        },
+        {
+          "name": "blue",
+          "type": "u8"
+        },
+        {
+          "name": "alpha",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "id": "rect",
+      "kind": "valueStruct",
+      "name": "Rect",
+      "exported": true,
+      "fields": [
+        {
+          "name": "x",
+          "type": "f32"
+        },
+        {
+          "name": "y",
+          "type": "f32"
+        },
+        {
+          "name": "width",
+          "type": "f32"
+        },
+        {
+          "name": "height",
+          "type": "f32"
+        }
+      ]
+    },
+    {
+      "id": "point",
+      "kind": "valueStruct",
+      "name": "Point",
+      "exported": true,
+      "fields": [
+        {
+          "name": "x",
+          "type": "f32"
+        },
+        {
+          "name": "y",
+          "type": "f32"
+        }
+      ]
+    },
+    {
+      "id": "sprite",
+      "kind": "valueStruct",
+      "name": "Sprite",
+      "exported": true,
+      "fields": [
+        {
+          "name": "token",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "id": "sound",
+      "kind": "valueStruct",
+      "name": "Sound",
+      "exported": true,
+      "fields": [
+        {
+          "name": "token",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "id": "material",
+      "kind": "valueStruct",
+      "name": "Material",
+      "exported": true,
+      "fields": [
+        {
+          "name": "token",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "id": "backend",
+      "kind": "enum",
+      "name": "Backend",
+      "exported": true,
+      "members": [
+        "Auto",
+        "Metal",
+        "Direct3D12",
+        "Vulkan",
+        "OpenGL"
+      ],
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4"
+      ]
+    },
+    {
+      "id": "key",
+      "kind": "enum",
+      "name": "Key",
+      "exported": true,
+      "members": [
+        "A",
+        "D",
+        "E",
+        "N",
+        "S",
+        "W",
+        "Enter",
+        "Escape",
+        "Space",
+        "F5",
+        "Right",
+        "Left",
+        "Down",
+        "Up"
+      ],
+      "values": [
+        "4",
+        "7",
+        "8",
+        "17",
+        "22",
+        "26",
+        "40",
+        "41",
+        "44",
+        "62",
+        "79",
+        "80",
+        "81",
+        "82"
+      ]
+    },
+    {
+      "id": "mousebutton",
+      "kind": "enum",
+      "name": "MouseButton",
+      "exported": true,
+      "members": [
+        "Left",
+        "Middle",
+        "Right",
+        "Back",
+        "Forward"
+      ],
+      "values": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ]
+    },
+    {
+      "id": "open",
+      "kind": "routine",
+      "name": "Open",
+      "owner": "",
+      "result": "bool",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string"
+        },
+        {
+          "name": "width",
+          "type": "i32"
+        },
+        {
+          "name": "height",
+          "type": "i32"
+        },
+        {
+          "name": "backend",
+          "type": "Backend"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_open",
+      "nativeCategory": "Window",
+      "exported": true
+    },
+    {
+      "id": "close",
+      "kind": "routine",
+      "name": "Close",
+      "owner": "",
+      "result": "void",
+      "parameters": [],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_close",
+      "nativeCategory": "Window",
+      "exported": true
+    },
+    {
+      "id": "activebackend",
+      "kind": "routine",
+      "name": "ActiveBackend",
+      "owner": "",
+      "result": "Backend",
+      "parameters": [],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_backend",
+      "nativeCategory": "Window",
+      "exported": true
+    },
+    {
+      "id": "supportsshaders",
+      "kind": "routine",
+      "name": "SupportsShaders",
+      "owner": "",
+      "result": "bool",
+      "parameters": [],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_supports_shaders",
+      "nativeCategory": "Window",
+      "exported": true
+    },
+    {
+      "id": "poll",
+      "kind": "routine",
+      "name": "Poll",
+      "owner": "",
+      "result": "bool",
+      "parameters": [],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_poll",
+      "nativeCategory": "Frame",
+      "exported": true
+    },
+    {
+      "id": "deltaseconds",
+      "kind": "routine",
+      "name": "DeltaSeconds",
+      "owner": "",
+      "result": "f32",
+      "parameters": [],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_delta",
+      "nativeCategory": "Frame",
+      "exported": true
+    },
+    {
+      "id": "clear",
+      "kind": "routine",
+      "name": "Clear",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "color",
+          "type": "Color"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_clear",
+      "nativeCategory": "Frame",
+      "exported": true
+    },
+    {
+      "id": "present",
+      "kind": "routine",
+      "name": "Present",
+      "owner": "",
+      "result": "void",
+      "parameters": [],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_present",
+      "nativeCategory": "Frame",
+      "exported": true
+    },
+    {
+      "id": "pressed",
+      "kind": "routine",
+      "name": "Pressed",
+      "owner": "",
+      "result": "bool",
+      "parameters": [
+        {
+          "name": "key",
+          "type": "Key"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_pressed",
+      "nativeCategory": "Input",
+      "exported": true
+    },
+    {
+      "id": "down",
+      "kind": "routine",
+      "name": "Down",
+      "owner": "",
+      "result": "bool",
+      "parameters": [
+        {
+          "name": "key",
+          "type": "Key"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_down",
+      "nativeCategory": "Input",
+      "exported": true
+    },
+    {
+      "id": "mouseposition",
+      "kind": "routine",
+      "name": "MousePosition",
+      "owner": "",
+      "result": "Point",
+      "parameters": [],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_mouse",
+      "nativeCategory": "Input",
+      "exported": true
+    },
+    {
+      "id": "mousedown",
+      "kind": "routine",
+      "name": "MouseDown",
+      "owner": "",
+      "result": "bool",
+      "parameters": [
+        {
+          "name": "button",
+          "type": "MouseButton"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_mouse_down",
+      "nativeCategory": "Input",
+      "exported": true
+    },
+    {
+      "id": "fillrect",
+      "kind": "routine",
+      "name": "FillRect",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "area",
+          "type": "Rect"
+        },
+        {
+          "name": "color",
+          "type": "Color"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_rect",
+      "nativeCategory": "Drawing",
+      "exported": true
+    },
+    {
+      "id": "drawdebugtext",
+      "kind": "routine",
+      "name": "DrawDebugText",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "text",
+          "type": "string"
+        },
+        {
+          "name": "x",
+          "type": "f32"
+        },
+        {
+          "name": "y",
+          "type": "f32"
+        },
+        {
+          "name": "color",
+          "type": "Color"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_text",
+      "nativeCategory": "Drawing",
+      "exported": true
+    },
+    {
+      "id": "overlaps",
+      "kind": "routine",
+      "name": "Overlaps",
+      "owner": "",
+      "result": "bool",
+      "parameters": [
+        {
+          "name": "first",
+          "type": "Rect"
+        },
+        {
+          "name": "second",
+          "type": "Rect"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_overlaps",
+      "nativeCategory": "Collision",
+      "exported": true
+    },
+    {
+      "id": "loadsprite",
+      "kind": "routine",
+      "name": "LoadSprite",
+      "owner": "",
+      "result": "Sprite",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_load_sprite",
+      "nativeCategory": "Sprites",
+      "exported": true
+    },
+    {
+      "id": "freesprite",
+      "kind": "routine",
+      "name": "FreeSprite",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "sprite",
+          "type": "Sprite"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_free_sprite",
+      "nativeCategory": "Sprites",
+      "exported": true
+    },
+    {
+      "id": "drawsprite",
+      "kind": "routine",
+      "name": "DrawSprite",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "sprite",
+          "type": "Sprite"
+        },
+        {
+          "name": "area",
+          "type": "Rect"
+        },
+        {
+          "name": "tint",
+          "type": "Color"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_sprite",
+      "nativeCategory": "Sprites",
+      "exported": true
+    },
+    {
+      "id": "loadmaterial",
+      "kind": "routine",
+      "name": "LoadMaterial",
+      "owner": "",
+      "result": "Material",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_load_material",
+      "nativeCategory": "Materials",
+      "exported": true
+    },
+    {
+      "id": "freematerial",
+      "kind": "routine",
+      "name": "FreeMaterial",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "material",
+          "type": "Material"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_free_material",
+      "nativeCategory": "Materials",
+      "exported": true
+    },
+    {
+      "id": "drawmaterial",
+      "kind": "routine",
+      "name": "DrawMaterial",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "sprite",
+          "type": "Sprite"
+        },
+        {
+          "name": "area",
+          "type": "Rect"
+        },
+        {
+          "name": "tint",
+          "type": "Color"
+        },
+        {
+          "name": "material",
+          "type": "Material"
+        },
+        {
+          "name": "flashAmount",
+          "type": "f32"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_material",
+      "nativeCategory": "Materials",
+      "exported": true
+    },
+    {
+      "id": "loadsound",
+      "kind": "routine",
+      "name": "LoadSound",
+      "owner": "",
+      "result": "Sound",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "string"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_load_sound",
+      "nativeCategory": "Audio",
+      "exported": true
+    },
+    {
+      "id": "playsound",
+      "kind": "routine",
+      "name": "PlaySound",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "sound",
+          "type": "Sound"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_play_sound",
+      "nativeCategory": "Audio",
+      "exported": true
+    },
+    {
+      "id": "freesound",
+      "kind": "routine",
+      "name": "FreeSound",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "sound",
+          "type": "Sound"
+        }
+      ],
+      "actions": [],
+      "nativeSymbol": "flow_native_engine_free_sound",
+      "nativeCategory": "Audio",
+      "exported": true
+    }
+  ]
+}

@@ -1,0 +1,548 @@
+{
+  "format": "flowlang.sheet",
+  "version": 3,
+  "id": "engine-main",
+  "blocks": [
+    {
+      "id": "global-room",
+      "kind": "global",
+      "name": "room",
+      "type": "string",
+      "initializer": "\"\"",
+      "constant": false
+    },
+    {
+      "id": "global-resumeRoom",
+      "kind": "global",
+      "name": "resumeRoom",
+      "type": "string",
+      "initializer": "\"Workshop\"",
+      "constant": false
+    },
+    {
+      "id": "global-playing",
+      "kind": "global",
+      "name": "playing",
+      "type": "bool",
+      "initializer": "false",
+      "constant": false
+    },
+    {
+      "id": "global-hasSave",
+      "kind": "global",
+      "name": "hasSave",
+      "type": "bool",
+      "initializer": "false",
+      "constant": false
+    },
+    {
+      "id": "global-px",
+      "kind": "global",
+      "name": "px",
+      "type": "f32",
+      "initializer": "0.0",
+      "constant": false
+    },
+    {
+      "id": "global-py",
+      "kind": "global",
+      "name": "py",
+      "type": "f32",
+      "initializer": "0.0",
+      "constant": false
+    },
+    {
+      "id": "global-spawned",
+      "kind": "global",
+      "name": "spawned",
+      "type": "List<WorkshopData.ObjectPlacement>",
+      "initializer": "List()",
+      "constant": false
+    },
+    {
+      "id": "global-floor",
+      "kind": "global",
+      "name": "floor",
+      "type": "List<WorkshopData.FloorTile>",
+      "initializer": "List()",
+      "constant": false
+    },
+    {
+      "id": "global-opened",
+      "kind": "global",
+      "name": "opened",
+      "type": "Dictionary<string, bool>",
+      "initializer": "Dictionary()",
+      "constant": false
+    },
+    {
+      "id": "global-inventory",
+      "kind": "global",
+      "name": "inventory",
+      "type": "Dictionary<string, i64>",
+      "initializer": "Dictionary()",
+      "constant": false
+    },
+    {
+      "id": "global-prefabSprite",
+      "kind": "global",
+      "name": "prefabSprite",
+      "type": "Engine2D.Sprite",
+      "initializer": "Engine2D.Sprite(0)",
+      "constant": false
+    },
+    {
+      "id": "global-material",
+      "kind": "global",
+      "name": "material",
+      "type": "Engine2D.Material",
+      "initializer": "Engine2D.Material(0)",
+      "constant": false
+    },
+    {
+      "id": "global-flash",
+      "kind": "global",
+      "name": "flash",
+      "type": "f32",
+      "initializer": "0.0",
+      "constant": false
+    },
+    {
+      "id": "global-flashId",
+      "kind": "global",
+      "name": "flashId",
+      "type": "string",
+      "initializer": "\"\"",
+      "constant": false
+    },
+    {
+      "id": "global-pickup",
+      "kind": "global",
+      "name": "pickup",
+      "type": "Engine2D.Sound",
+      "initializer": "Engine2D.Sound(0)",
+      "constant": false
+    },
+    {
+      "id": "global-ink",
+      "kind": "global",
+      "name": "ink",
+      "type": "Engine2D.Color",
+      "initializer": "Engine2D.Color(225, 232, 245, 255)",
+      "constant": true
+    },
+    {
+      "id": "global-saveApp",
+      "kind": "global",
+      "name": "saveApp",
+      "type": "string",
+      "initializer": "\"flowlang-sdl-workshop\"",
+      "constant": true
+    },
+    {
+      "id": "intro",
+      "kind": "comment",
+      "text": "Open the renderer and explicitly run the starting scene."
+    },
+    {
+      "id": "start",
+      "kind": "applicationStart",
+      "actions": [
+        {
+          "id": "if",
+          "kind": "if",
+          "test": "Engine2D.Open(\"FlowLang SDL Workshop\", 640, 400, Engine2D.Backend.Auto)",
+          "actions": [
+            {
+              "id": "free-engine",
+              "kind": "defer",
+              "actions": [
+                {
+                  "id": "engine2d.close",
+                  "kind": "invoke",
+                  "target": "Engine2D.Close",
+                  "arguments": []
+                }
+              ]
+            },
+            {
+              "id": "engine2d.loadsprite",
+              "kind": "invoke",
+              "target": "Engine2D.LoadSprite",
+              "arguments": [
+                "Path.Asset(WorkshopData.FindPrefabs(\"Chest\").Value.sprite)"
+              ],
+              "destination": "prefabSprite"
+            },
+            {
+              "id": "engine2d.loadmaterial",
+              "kind": "invoke",
+              "target": "Engine2D.LoadMaterial",
+              "arguments": [
+                "Path.Asset(\"assets/chest.shader\")"
+              ],
+              "destination": "material"
+            },
+            {
+              "id": "engine2d.loadsound",
+              "kind": "invoke",
+              "target": "Engine2D.LoadSound",
+              "arguments": [
+                "Path.Asset(\"assets/pickup.wav\")"
+              ],
+              "destination": "pickup"
+            },
+            {
+              "id": "loadgame",
+              "kind": "invoke",
+              "target": "LoadGame",
+              "arguments": [],
+              "destination": "hasSave"
+            },
+            {
+              "id": "start-scenes",
+              "kind": "runScenes",
+              "initial": "Title"
+            },
+            {
+              "id": "if-2",
+              "kind": "if",
+              "test": "playing",
+              "actions": [
+                {
+                  "id": "savegame",
+                  "kind": "invoke",
+                  "target": "SaveGame",
+                  "arguments": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "else",
+          "kind": "else",
+          "actions": [
+            {
+              "id": "print",
+              "kind": "consolePrint",
+              "argument": "\"Engine2D could not open the window.\""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savegame-2",
+      "kind": "routine",
+      "name": "SaveGame",
+      "owner": "",
+      "result": "void",
+      "parameters": [],
+      "actions": [
+        {
+          "id": "let-payload",
+          "kind": "local",
+          "name": "payload",
+          "type": "string",
+          "initializer": "$\"{{\\\"room\\\":{Json.Quote(room)},\\\"opened\\\":[\""
+        },
+        {
+          "id": "let-count",
+          "kind": "local",
+          "name": "count",
+          "type": "i64",
+          "initializer": "0"
+        },
+        {
+          "id": "each",
+          "kind": "forEach",
+          "collection": "opened",
+          "item": "isOpen",
+          "index": "id",
+          "actions": [
+            {
+              "id": "if-3",
+              "kind": "if",
+              "test": "isOpen",
+              "actions": [
+                {
+                  "id": "if-4",
+                  "kind": "if",
+                  "test": "count > 0",
+                  "actions": [
+                    {
+                      "id": "set-payload",
+                      "kind": "setVariable",
+                      "target": "payload",
+                      "value": "Text.Concat(payload, \",\")",
+                      "operation": "set"
+                    }
+                  ]
+                },
+                {
+                  "id": "set-payload-2",
+                  "kind": "setVariable",
+                  "target": "payload",
+                  "value": "Text.Concat(payload, Json.Quote(id))",
+                  "operation": "set"
+                },
+                {
+                  "id": "set-count",
+                  "kind": "setVariable",
+                  "target": "count",
+                  "value": "1",
+                  "operation": "increase"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "set-payload-3",
+          "kind": "setVariable",
+          "target": "payload",
+          "value": "Text.Concat(payload, \"]}\")",
+          "operation": "set"
+        },
+        {
+          "id": "let-saved",
+          "kind": "local",
+          "name": "saved",
+          "type": "Result<string, string>",
+          "initializer": "Save.WriteText(saveApp, \"autosave\", payload)"
+        },
+        {
+          "id": "if-5",
+          "kind": "if",
+          "test": "saved.IsOk",
+          "actions": [
+            {
+              "id": "print-2",
+              "kind": "consolePrint",
+              "argument": "$\"Saved {room} with {opened.Count} opened instances.\""
+            }
+          ]
+        },
+        {
+          "id": "else-2",
+          "kind": "else",
+          "actions": [
+            {
+              "id": "print-3",
+              "kind": "consolePrint",
+              "argument": "saved.Error"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "loadgame-2",
+      "kind": "routine",
+      "name": "LoadGame",
+      "owner": "",
+      "result": "bool",
+      "parameters": [],
+      "actions": [
+        {
+          "id": "if-6",
+          "kind": "if",
+          "test": "!Save.Exists(saveApp, \"autosave\")",
+          "actions": [
+            {
+              "id": "return",
+              "kind": "return",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "id": "let-saved-2",
+          "kind": "local",
+          "name": "saved",
+          "type": "Result<string, string>",
+          "initializer": "Save.ReadText(saveApp, \"autosave\")"
+        },
+        {
+          "id": "if-7",
+          "kind": "if",
+          "test": "!saved.IsOk",
+          "actions": [
+            {
+              "id": "return-2",
+              "kind": "return",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "id": "let-parsed",
+          "kind": "local",
+          "name": "parsed",
+          "type": "Result<json, string>",
+          "initializer": "Json.TryParse(saved.Value)"
+        },
+        {
+          "id": "if-8",
+          "kind": "if",
+          "test": "!parsed.IsOk",
+          "actions": [
+            {
+              "id": "return-3",
+              "kind": "return",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "id": "let-root",
+          "kind": "local",
+          "name": "root",
+          "type": "json",
+          "initializer": "parsed.Value"
+        },
+        {
+          "id": "let-place",
+          "kind": "local",
+          "name": "place",
+          "type": "string",
+          "initializer": "Json.String(Json.Get(root, \"room\"))"
+        },
+        {
+          "id": "let-flags",
+          "kind": "local",
+          "name": "flags",
+          "type": "json",
+          "initializer": "Json.Get(root, \"opened\")"
+        },
+        {
+          "id": "if-9",
+          "kind": "if",
+          "test": "!WorkshopData.FindRooms(place).HasValue || !Json.IsArray(flags)",
+          "actions": [
+            {
+              "id": "return-4",
+              "kind": "return",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "id": "set-resumeRoom",
+          "kind": "setVariable",
+          "target": "resumeRoom",
+          "value": "place",
+          "operation": "set"
+        },
+        {
+          "id": "each-2",
+          "kind": "forEach",
+          "collection": "Json.Items(flags)",
+          "item": "entry",
+          "index": "index",
+          "actions": [
+            {
+              "id": "let-id",
+              "kind": "local",
+              "name": "id",
+              "type": "string",
+              "initializer": "Json.String(entry)"
+            },
+            {
+              "id": "let-item",
+              "kind": "local",
+              "name": "item",
+              "type": "Optional<WorkshopData.ObjectPlacement>",
+              "initializer": "WorkshopData.FindObjects(id)"
+            },
+            {
+              "id": "if-10",
+              "kind": "if",
+              "test": "item.HasValue && item.Value.loot.HasValue && !opened.ContainsKey(id)",
+              "actions": [
+                {
+                  "id": "put",
+                  "kind": "collectionUpdate",
+                  "operation": "set",
+                  "collection": "opened",
+                  "index": "id",
+                  "value": "true"
+                },
+                {
+                  "id": "addloot",
+                  "kind": "invoke",
+                  "target": "AddLoot",
+                  "arguments": [
+                    "item.Value.loot.Value"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "print-4",
+          "kind": "consolePrint",
+          "argument": "$\"Loaded {resumeRoom} with {opened.Count} opened instances.\""
+        },
+        {
+          "id": "return-5",
+          "kind": "return",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "id": "addloot-2",
+      "kind": "routine",
+      "name": "AddLoot",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "reference",
+          "type": "WorkshopData.LootRef"
+        }
+      ],
+      "actions": [
+        {
+          "id": "let-item-2",
+          "kind": "local",
+          "name": "item",
+          "type": "WorkshopData.LootItem",
+          "initializer": "WorkshopData.ResolveLoot(reference).Value"
+        },
+        {
+          "id": "let-quantity",
+          "kind": "local",
+          "name": "quantity",
+          "type": "i64",
+          "initializer": "1"
+        },
+        {
+          "id": "if-11",
+          "kind": "if",
+          "test": "inventory.ContainsKey(item.id)",
+          "actions": [
+            {
+              "id": "set-quantity",
+              "kind": "setVariable",
+              "target": "quantity",
+              "value": "inventory[item.id] + 1",
+              "operation": "set"
+            }
+          ]
+        },
+        {
+          "id": "put-2",
+          "kind": "collectionUpdate",
+          "operation": "set",
+          "collection": "inventory",
+          "index": "item.id",
+          "value": "quantity"
+        }
+      ]
+    }
+  ]
+}

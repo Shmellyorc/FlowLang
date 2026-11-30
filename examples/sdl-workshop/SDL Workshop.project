@@ -1,0 +1,33 @@
+{
+  "format": "flowlang.project",
+  "version": 1,
+  "id": "sdl-workshop",
+  "name": "SDL Workshop",
+  "sheets": [
+    "main.flow",
+    "title.flow",
+    "workshop.flow",
+    "store.flow",
+    "vault.flow",
+    "gameplay.flow"
+  ],
+  "imports": [
+    "Engine2D.module"
+  ],
+  "nativeVersions": [
+    {
+      "module": "Engine2D",
+      "libraryVersion": "3.4.20",
+      "bindingVersion": "1"
+    }
+  ],
+  "dataFiles": [
+    "Workshop.data"
+  ],
+  "assets": [
+    "assets/chest.png",
+    "assets/pickup.wav",
+    "assets/chest.shader"
+  ],
+  "bundleAssets": true
+}

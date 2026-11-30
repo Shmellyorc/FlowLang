@@ -118,6 +118,24 @@ void* flow_collection_new(uint64_t stride, int dictionary)
     return collection;
 }
 
+void* flow_byte_list_from(const void* data, size_t length)
+{
+    FlowCollection* list = flow_collection_new(1, 0);
+    if (length) {
+        reserve(list, length);
+        memcpy(list->items, data, length);
+        list->size = length;
+    }
+    return list;
+}
+
+void flow_byte_list_copy(void* object, void* destination)
+{
+    const FlowCollection* list = object;
+    if (list->size)
+        copy_items(destination, list);
+}
+
 int64_t flow_collection_count(void* object)
 {
     return (int64_t)((const FlowCollection*)object)->size;

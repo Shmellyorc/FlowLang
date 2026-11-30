@@ -83,7 +83,7 @@ static void quoted(const unsigned char* data, uint64_t length)
     fputc('"', stdout);
 }
 
-static size_t utf8(uint32_t character, unsigned char text[4])
+size_t flow_encode_utf8(uint32_t character, unsigned char text[4])
 {
     if (character < 0x80) {
         text[0] = (unsigned char)character;
@@ -132,7 +132,7 @@ void flow_console_part(int format, uint64_t bits, const char* text, uint64_t len
     case FLOW_CONSOLE_CHAR:
     case FLOW_CONSOLE_QUOTED_CHAR: {
         unsigned char character[4];
-        const size_t count = utf8((uint32_t)bits, character);
+        const size_t count = flow_encode_utf8((uint32_t)bits, character);
         if (format == FLOW_CONSOLE_QUOTED_CHAR)
             quoted(character, count);
         else

@@ -1,4 +1,5 @@
 #include "runtime.h"
+#include "events.h"
 
 #include <gc.h>
 #include <inttypes.h>
@@ -9,6 +10,7 @@
 void flow_initialize(void)
 {
     GC_INIT();
+    flow_events_reset();
 }
 
 int flow_runtime_status(void)

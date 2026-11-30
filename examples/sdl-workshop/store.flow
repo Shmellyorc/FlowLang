@@ -1,0 +1,172 @@
+{
+  "format": "flowlang.sheet",
+  "version": 3,
+  "id": "engine-store",
+  "blocks": [
+    {
+      "id": "store",
+      "kind": "scene",
+      "name": "Store",
+      "actions": [
+        {
+          "id": "enter",
+          "kind": "sceneEnter",
+          "actions": [
+            {
+              "id": "set-room",
+              "kind": "setVariable",
+              "target": "room",
+              "value": "\"Store\"",
+              "operation": "set"
+            },
+            {
+              "id": "let-layout",
+              "kind": "local",
+              "name": "layout",
+              "type": "WorkshopData.Room",
+              "initializer": "WorkshopData.FindRooms(room).Value"
+            },
+            {
+              "id": "set-px",
+              "kind": "setVariable",
+              "target": "px",
+              "value": "layout.spawnX",
+              "operation": "set"
+            },
+            {
+              "id": "set-py",
+              "kind": "setVariable",
+              "target": "py",
+              "value": "layout.spawnY",
+              "operation": "set"
+            },
+            {
+              "id": "spawnlayout",
+              "kind": "invoke",
+              "target": "SpawnLayout",
+              "arguments": [
+                "room"
+              ]
+            },
+            {
+              "id": "spawntilemap",
+              "kind": "invoke",
+              "target": "SpawnTilemap",
+              "arguments": []
+            },
+            {
+              "id": "print",
+              "kind": "consolePrint",
+              "argument": "$\"Entered {room}.\""
+            }
+          ]
+        },
+        {
+          "id": "update",
+          "kind": "sceneUpdate",
+          "actions": [
+            {
+              "id": "if",
+              "kind": "if",
+              "test": "!Engine2D.Poll() || Engine2D.Pressed(Engine2D.Key.Escape)",
+              "actions": [
+                {
+                  "id": "stop",
+                  "kind": "stopScenes"
+                }
+              ]
+            },
+            {
+              "id": "else",
+              "kind": "else",
+              "actions": [
+                {
+                  "id": "moveplayer",
+                  "kind": "invoke",
+                  "target": "MovePlayer",
+                  "arguments": []
+                },
+                {
+                  "id": "let-destination",
+                  "kind": "local",
+                  "name": "destination",
+                  "type": "string",
+                  "initializer": "Interact()"
+                },
+                {
+                  "id": "if-2",
+                  "kind": "if",
+                  "test": "destination == \"Workshop\"",
+                  "actions": [
+                    {
+                      "id": "to-workshop",
+                      "kind": "goToScene",
+                      "target": "Workshop"
+                    }
+                  ]
+                },
+                {
+                  "id": "if-3",
+                  "kind": "if",
+                  "test": "destination == \"Vault\"",
+                  "actions": [
+                    {
+                      "id": "to-vault",
+                      "kind": "goToScene",
+                      "target": "Vault"
+                    }
+                  ]
+                },
+                {
+                  "id": "drawroom",
+                  "kind": "invoke",
+                  "target": "DrawRoom",
+                  "arguments": []
+                },
+                {
+                  "id": "if-4",
+                  "kind": "if",
+                  "test": "Engine2D.Pressed(Engine2D.Key.F5)",
+                  "actions": [
+                    {
+                      "id": "savegame",
+                      "kind": "invoke",
+                      "target": "SaveGame",
+                      "arguments": []
+                    }
+                  ]
+                },
+                {
+                  "id": "engine2d.present",
+                  "kind": "invoke",
+                  "target": "Engine2D.Present",
+                  "arguments": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "exit",
+          "kind": "sceneExit",
+          "actions": [
+            {
+              "id": "set-spawned",
+              "kind": "setVariable",
+              "target": "spawned",
+              "value": "List()",
+              "operation": "set"
+            },
+            {
+              "id": "set-floor",
+              "kind": "setVariable",
+              "target": "floor",
+              "value": "List()",
+              "operation": "set"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

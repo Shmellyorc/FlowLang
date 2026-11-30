@@ -1,0 +1,668 @@
+{
+  "format": "flowlang.sheet",
+  "version": 3,
+  "id": "engine-gameplay",
+  "blocks": [
+    {
+      "id": "layout-note",
+      "kind": "comment",
+      "text": "Placement and tile data become active only when these Flow routines spawn them."
+    },
+    {
+      "id": "spawnlayout",
+      "kind": "routine",
+      "name": "SpawnLayout",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "activeRoom",
+          "type": "string"
+        }
+      ],
+      "actions": [
+        {
+          "id": "set-spawned",
+          "kind": "setVariable",
+          "target": "spawned",
+          "value": "List()",
+          "operation": "set"
+        },
+        {
+          "id": "placements",
+          "kind": "repeat",
+          "count": "WorkshopData.ObjectsCount()",
+          "index": "index",
+          "actions": [
+            {
+              "id": "let-placement",
+              "kind": "local",
+              "name": "placement",
+              "type": "WorkshopData.ObjectPlacement",
+              "initializer": "WorkshopData.ObjectsAt(index).Value"
+            },
+            {
+              "id": "if",
+              "kind": "if",
+              "test": "placement.room.key == activeRoom",
+              "actions": [
+                {
+                  "id": "spawn-placement",
+                  "kind": "collectionUpdate",
+                  "operation": "append",
+                  "collection": "spawned",
+                  "index": "",
+                  "value": "placement"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "spawntilemap",
+      "kind": "routine",
+      "name": "SpawnTilemap",
+      "owner": "",
+      "result": "void",
+      "parameters": [],
+      "actions": [
+        {
+          "id": "set-floor",
+          "kind": "setVariable",
+          "target": "floor",
+          "value": "List()",
+          "operation": "set"
+        },
+        {
+          "id": "tiles",
+          "kind": "repeat",
+          "count": "WorkshopData.FloorCount()",
+          "index": "index",
+          "actions": [
+            {
+              "id": "spawn-tile",
+              "kind": "collectionUpdate",
+              "operation": "append",
+              "collection": "floor",
+              "index": "",
+              "value": "WorkshopData.FloorAt(index).Value"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "moveplayer",
+      "kind": "routine",
+      "name": "MovePlayer",
+      "owner": "",
+      "result": "void",
+      "parameters": [],
+      "actions": [
+        {
+          "id": "let-dx",
+          "kind": "local",
+          "name": "dx",
+          "type": "f32",
+          "initializer": "0.0"
+        },
+        {
+          "id": "let-dy",
+          "kind": "local",
+          "name": "dy",
+          "type": "f32",
+          "initializer": "0.0"
+        },
+        {
+          "id": "let-speed",
+          "kind": "local",
+          "name": "speed",
+          "type": "f32",
+          "initializer": "Engine2D.DeltaSeconds() * 180.0"
+        },
+        {
+          "id": "if-2",
+          "kind": "if",
+          "test": "(Engine2D.Down(Engine2D.Key.Left) || Engine2D.Down(Engine2D.Key.A))",
+          "actions": [
+            {
+              "id": "set-dx",
+              "kind": "setVariable",
+              "target": "dx",
+              "value": "speed",
+              "operation": "decrease"
+            }
+          ]
+        },
+        {
+          "id": "if-3",
+          "kind": "if",
+          "test": "(Engine2D.Down(Engine2D.Key.Right) || Engine2D.Down(Engine2D.Key.D))",
+          "actions": [
+            {
+              "id": "set-dx-2",
+              "kind": "setVariable",
+              "target": "dx",
+              "value": "speed",
+              "operation": "increase"
+            }
+          ]
+        },
+        {
+          "id": "if-4",
+          "kind": "if",
+          "test": "(Engine2D.Down(Engine2D.Key.Up) || Engine2D.Down(Engine2D.Key.W))",
+          "actions": [
+            {
+              "id": "set-dy",
+              "kind": "setVariable",
+              "target": "dy",
+              "value": "speed",
+              "operation": "decrease"
+            }
+          ]
+        },
+        {
+          "id": "if-5",
+          "kind": "if",
+          "test": "(Engine2D.Down(Engine2D.Key.Down) || Engine2D.Down(Engine2D.Key.S))",
+          "actions": [
+            {
+              "id": "set-dy-2",
+              "kind": "setVariable",
+              "target": "dy",
+              "value": "speed",
+              "operation": "increase"
+            }
+          ]
+        },
+        {
+          "id": "let-nextX",
+          "kind": "local",
+          "name": "nextX",
+          "type": "f32",
+          "initializer": "px + dx"
+        },
+        {
+          "id": "let-nextY",
+          "kind": "local",
+          "name": "nextY",
+          "type": "f32",
+          "initializer": "py + dy"
+        },
+        {
+          "id": "if-6",
+          "kind": "if",
+          "test": "nextX >= 16.0 && nextX <= 608.0 && !HitsWall(nextX, py)",
+          "actions": [
+            {
+              "id": "set-px",
+              "kind": "setVariable",
+              "target": "px",
+              "value": "nextX",
+              "operation": "set"
+            }
+          ]
+        },
+        {
+          "id": "if-7",
+          "kind": "if",
+          "test": "nextY >= 42.0 && nextY <= 342.0 && !HitsWall(px, nextY)",
+          "actions": [
+            {
+              "id": "set-py",
+              "kind": "setVariable",
+              "target": "py",
+              "value": "nextY",
+              "operation": "set"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hitswall",
+      "kind": "routine",
+      "name": "HitsWall",
+      "owner": "",
+      "result": "bool",
+      "parameters": [
+        {
+          "name": "x",
+          "type": "f32"
+        },
+        {
+          "name": "y",
+          "type": "f32"
+        }
+      ],
+      "actions": [
+        {
+          "id": "each",
+          "kind": "forEach",
+          "collection": "spawned",
+          "item": "placement",
+          "index": "index",
+          "actions": [
+            {
+              "id": "let-prefab",
+              "kind": "local",
+              "name": "prefab",
+              "type": "WorkshopData.Prefab",
+              "initializer": "WorkshopData.ResolvePrefabs(placement.prefab).Value"
+            },
+            {
+              "id": "if-8",
+              "kind": "if",
+              "test": "prefab.behavior == \"wall\" && Engine2D.Overlaps(Engine2D.Rect(x, y, 16.0, 16.0), Bounds(placement))",
+              "actions": [
+                {
+                  "id": "return",
+                  "kind": "return",
+                  "value": "true"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "return-2",
+          "kind": "return",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "id": "bounds",
+      "kind": "routine",
+      "name": "Bounds",
+      "owner": "",
+      "result": "Engine2D.Rect",
+      "parameters": [
+        {
+          "name": "placement",
+          "type": "WorkshopData.ObjectPlacement"
+        }
+      ],
+      "actions": [
+        {
+          "id": "return-3",
+          "kind": "return",
+          "value": "Engine2D.Rect(placement.x, placement.y, placement.width, placement.height)"
+        }
+      ]
+    },
+    {
+      "id": "interact",
+      "kind": "routine",
+      "name": "Interact",
+      "owner": "",
+      "result": "string",
+      "parameters": [],
+      "actions": [
+        {
+          "id": "if-9",
+          "kind": "if",
+          "test": "!Engine2D.Pressed(Engine2D.Key.E)",
+          "actions": [
+            {
+              "id": "return-4",
+              "kind": "return",
+              "value": "\"\""
+            }
+          ]
+        },
+        {
+          "id": "let-reach",
+          "kind": "local",
+          "name": "reach",
+          "type": "Engine2D.Rect",
+          "initializer": "Engine2D.Rect(px - 16.0, py - 16.0, 48.0, 48.0)"
+        },
+        {
+          "id": "each-2",
+          "kind": "forEach",
+          "collection": "spawned",
+          "item": "placement",
+          "index": "index",
+          "actions": [
+            {
+              "id": "if-10",
+              "kind": "if",
+              "test": "Engine2D.Overlaps(reach, Bounds(placement))",
+              "actions": [
+                {
+                  "id": "let-prefab-2",
+                  "kind": "local",
+                  "name": "prefab",
+                  "type": "WorkshopData.Prefab",
+                  "initializer": "WorkshopData.ResolvePrefabs(placement.prefab).Value"
+                },
+                {
+                  "id": "if-11",
+                  "kind": "if",
+                  "test": "prefab.behavior == \"door\" && placement.destination.HasValue",
+                  "actions": [
+                    {
+                      "id": "return-5",
+                      "kind": "return",
+                      "value": "placement.destination.Value.key"
+                    }
+                  ]
+                },
+                {
+                  "id": "if-12",
+                  "kind": "if",
+                  "test": "prefab.behavior == \"chest\" && placement.loot.HasValue",
+                  "actions": [
+                    {
+                      "id": "if-13",
+                      "kind": "if",
+                      "test": "opened.ContainsKey(placement.id)",
+                      "actions": [
+                        {
+                          "id": "print",
+                          "kind": "consolePrint",
+                          "argument": "$\"{placement.id} is already open.\""
+                        },
+                        {
+                          "id": "return-6",
+                          "kind": "return",
+                          "value": "\"\""
+                        }
+                      ]
+                    },
+                    {
+                      "id": "put",
+                      "kind": "collectionUpdate",
+                      "operation": "set",
+                      "collection": "opened",
+                      "index": "placement.id",
+                      "value": "true"
+                    },
+                    {
+                      "id": "addloot",
+                      "kind": "invoke",
+                      "target": "AddLoot",
+                      "arguments": [
+                        "placement.loot.Value"
+                      ]
+                    },
+                    {
+                      "id": "set-flash",
+                      "kind": "setVariable",
+                      "target": "flash",
+                      "value": "1.0",
+                      "operation": "set"
+                    },
+                    {
+                      "id": "set-flashId",
+                      "kind": "setVariable",
+                      "target": "flashId",
+                      "value": "placement.id",
+                      "operation": "set"
+                    },
+                    {
+                      "id": "engine2d.playsound",
+                      "kind": "invoke",
+                      "target": "Engine2D.PlaySound",
+                      "arguments": [
+                        "pickup"
+                      ]
+                    },
+                    {
+                      "id": "print-2",
+                      "kind": "consolePrint",
+                      "argument": "$\"Opened {placement.id}: {WorkshopData.ResolveLoot(placement.loot.Value).Value.label}.\""
+                    },
+                    {
+                      "id": "return-7",
+                      "kind": "return",
+                      "value": "\"\""
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "return-8",
+          "kind": "return",
+          "value": "\"\""
+        }
+      ]
+    },
+    {
+      "id": "drawroom",
+      "kind": "routine",
+      "name": "DrawRoom",
+      "owner": "",
+      "result": "void",
+      "parameters": [],
+      "actions": [
+        {
+          "id": "engine2d.clear",
+          "kind": "invoke",
+          "target": "Engine2D.Clear",
+          "arguments": [
+            "Engine2D.Color(20, 30, 47, 255)"
+          ]
+        },
+        {
+          "id": "if-14",
+          "kind": "if",
+          "test": "flash > 0.0",
+          "actions": [
+            {
+              "id": "set-flash-2",
+              "kind": "setVariable",
+              "target": "flash",
+              "value": "Engine2D.DeltaSeconds() * 2.5",
+              "operation": "decrease"
+            }
+          ]
+        },
+        {
+          "id": "each-3",
+          "kind": "forEach",
+          "collection": "floor",
+          "item": "tile",
+          "index": "index",
+          "actions": [
+            {
+              "id": "let-tileColor",
+              "kind": "local",
+              "name": "tileColor",
+              "type": "Engine2D.Color",
+              "initializer": "Engine2D.Color(36, 48, 68, 255)"
+            },
+            {
+              "id": "if-15",
+              "kind": "if",
+              "test": "tile.shade == 1",
+              "actions": [
+                {
+                  "id": "set-tileColor",
+                  "kind": "setVariable",
+                  "target": "tileColor",
+                  "value": "Engine2D.Color(42, 55, 75, 255)",
+                  "operation": "set"
+                }
+              ]
+            },
+            {
+              "id": "engine2d.fillrect",
+              "kind": "invoke",
+              "target": "Engine2D.FillRect",
+              "arguments": [
+                "Engine2D.Rect(f32(tile.x) * 32.0, f32(tile.y) * 32.0, 32.0, 32.0)",
+                "tileColor"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "each-4",
+          "kind": "forEach",
+          "collection": "spawned",
+          "item": "placement",
+          "index": "index",
+          "actions": [
+            {
+              "id": "let-prefab-3",
+              "kind": "local",
+              "name": "prefab",
+              "type": "WorkshopData.Prefab",
+              "initializer": "WorkshopData.ResolvePrefabs(placement.prefab).Value"
+            },
+            {
+              "id": "if-16",
+              "kind": "if",
+              "test": "prefab.behavior == \"chest\"",
+              "actions": [
+                {
+                  "id": "let-tint",
+                  "kind": "local",
+                  "name": "tint",
+                  "type": "Engine2D.Color",
+                  "initializer": "Engine2D.Color(255, 255, 255, 255)"
+                },
+                {
+                  "id": "if-17",
+                  "kind": "if",
+                  "test": "opened.ContainsKey(placement.id)",
+                  "actions": [
+                    {
+                      "id": "set-tint",
+                      "kind": "setVariable",
+                      "target": "tint",
+                      "value": "Engine2D.Color(120, 145, 165, 255)",
+                      "operation": "set"
+                    }
+                  ]
+                },
+                {
+                  "id": "let-amount",
+                  "kind": "local",
+                  "name": "amount",
+                  "type": "f32",
+                  "initializer": "0.0"
+                },
+                {
+                  "id": "if-18",
+                  "kind": "if",
+                  "test": "placement.id == flashId",
+                  "actions": [
+                    {
+                      "id": "set-amount",
+                      "kind": "setVariable",
+                      "target": "amount",
+                      "value": "flash",
+                      "operation": "set"
+                    }
+                  ]
+                },
+                {
+                  "id": "engine2d.drawmaterial",
+                  "kind": "invoke",
+                  "target": "Engine2D.DrawMaterial",
+                  "arguments": [
+                    "prefabSprite",
+                    "Bounds(placement)",
+                    "tint",
+                    "material",
+                    "amount"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "if-19",
+              "kind": "if",
+              "test": "prefab.behavior == \"wall\"",
+              "actions": [
+                {
+                  "id": "engine2d.fillrect-2",
+                  "kind": "invoke",
+                  "target": "Engine2D.FillRect",
+                  "arguments": [
+                    "Bounds(placement)",
+                    "Engine2D.Color(100, 112, 138, 255)"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "if-20",
+              "kind": "if",
+              "test": "prefab.behavior == \"door\"",
+              "actions": [
+                {
+                  "id": "engine2d.fillrect-3",
+                  "kind": "invoke",
+                  "target": "Engine2D.FillRect",
+                  "arguments": [
+                    "Bounds(placement)",
+                    "Engine2D.Color(41, 134, 118, 255)"
+                  ]
+                },
+                {
+                  "id": "if-21",
+                  "kind": "if",
+                  "test": "placement.destination.HasValue",
+                  "actions": [
+                    {
+                      "id": "engine2d.drawdebugtext",
+                      "kind": "invoke",
+                      "target": "Engine2D.DrawDebugText",
+                      "arguments": [
+                        "placement.destination.Value.key",
+                        "placement.x",
+                        "placement.y - 12.0",
+                        "ink"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "engine2d.fillrect-4",
+          "kind": "invoke",
+          "target": "Engine2D.FillRect",
+          "arguments": [
+            "Engine2D.Rect(px, py, 16.0, 16.0)",
+            "Engine2D.Color(100, 210, 255, 255)"
+          ]
+        },
+        {
+          "id": "engine2d.drawdebugtext-2",
+          "kind": "invoke",
+          "target": "Engine2D.DrawDebugText",
+          "arguments": [
+            "$\"{room}   |   Loot collected: {opened.Count}\"",
+            "20.0",
+            "20.0",
+            "ink"
+          ]
+        },
+        {
+          "id": "engine2d.drawdebugtext-3",
+          "kind": "invoke",
+          "target": "Engine2D.DrawDebugText",
+          "arguments": [
+            "\"WASD / arrows  Move     E  Interact     F5  Save     Esc  Quit\"",
+            "20.0",
+            "376.0",
+            "ink"
+          ]
+        }
+      ]
+    }
+  ]
+}

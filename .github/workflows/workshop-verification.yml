@@ -1,0 +1,87 @@
+name: SDL Workshop native graphics
+on:
+  push:
+    branches: [verify/sdl-workshop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workshop:
+    name: ${{ matrix.target }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: windows-arm64
+            runner: windows-11-arm
+          - target: macos-x64
+            runner: macos-15-intel
+          - target: macos-arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERIFY_TARGET: ${{ matrix.target }}
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Linux window and OpenGL support
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libgl-dev libgl1-mesa-dri xvfb xauth ninja-build
+      - name: Configure
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(-DVERIFY_TARGET="$VERIFY_TARGET" -DCMAKE_BUILD_TYPE=Release)
+          case "$RUNNER_OS" in
+            Linux) args+=(-G Ninja -DSDL_WAYLAND=OFF);;
+            Windows) args+=(-A ARM64);;
+            macOS)
+              arch=arm64
+              if [[ "$VERIFY_TARGET" == macos-x64 ]]; then arch=x86_64; fi
+              args+=(-G Ninja -DCMAKE_OSX_ARCHITECTURES="$arch" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4)
+              ;;
+          esac
+          cmake -S verification -B build "${args[@]}"
+      - name: Link the native Workshop
+        id: link
+        run: cmake --build build --config Release --parallel 4
+      - name: Test native ARM64 OpenGL on Linux
+        if: runner.os == 'Linux'
+        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s '-screen 0 960x720x24' python3 verification/check.py build/workshop OpenGL
+      - name: Test native ARM64 OpenGL on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $asset = Join-Path $env:RUNNER_TEMP 'mesa-arm64.7z'
+          $staged = Join-Path $env:RUNNER_TEMP 'mesa-arm64'
+          curl.exe --fail --location --retry 3 'https://github.com/mmozeiko/build-mesa/releases/download/26.3.1/mesa-llvmpipe-arm64-26.3.1.7z' --output $asset
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash -Algorithm SHA256 -Path $asset).Hash.ToLower() -ne 'c74c960c0416f3fa7f55dd877c34bbb1408f097cdf20a5638cd10ac1c90ae3c5') { throw 'Mesa checksum mismatch' }
+          7z x $asset "-o$staged" -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $mesa = Get-ChildItem $staged -Filter opengl32.dll -Recurse | Select-Object -First 1
+          if (!$mesa) { throw 'Missing ARM64 opengl32.dll' }
+          python verification/check.py build/workshop OpenGL --mesa $mesa.FullName
+      - name: Inspect macOS GPU availability
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p logs
+          system_profiler SPDisplaysDataType | tee logs/displays.log
+      - name: Test native OpenGL on macOS
+        if: "${{ !cancelled() && runner.os == 'macOS' && always() && steps.link.outcome == 'success' }}"
+        run: python3 verification/check.py build/workshop OpenGL
+      - name: Test native Metal on macOS
+        if: "${{ !cancelled() && runner.os == 'macOS' && always() && steps.link.outcome == 'success' }}"
+        run: python3 verification/check.py build/workshop Metal
+      - uses: actions/upload-artifact@v4
+        if: "${{ !cancelled() && always() }}"
+        with:
+          name: workshop-graphics-${{ matrix.target }}
+          path: logs/

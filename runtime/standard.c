@@ -8,18 +8,23 @@
 #include "vendor/yyjson/yyjson.h"
 
 #include <gc.h>
+#include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef _WIN32
 #include <windows.h>
 #else
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
 #endif
 
 typedef struct {
@@ -50,7 +55,8 @@ static char* text_buffer(size_t length)
 static FlowValue copy_text(const char* source, size_t length)
 {
     char* copy = text_buffer(length);
-    memcpy(copy, source, length);
+    if (length)
+        memcpy(copy, source, length);
     return string(copy, length);
 }
 
@@ -258,6 +264,271 @@ static int json_integer(yyjson_val* value)
     return yyjson_is_sint(value) || (yyjson_is_uint(value) && yyjson_get_uint(value) <= INT64_MAX);
 }
 
+static size_t find_text(FlowValue text, FlowValue part, size_t start)
+{
+    if (start > text.length || part.length > text.length - start)
+        return SIZE_MAX;
+    if (!part.length)
+        return start;
+    for (size_t i = start; i <= text.length - part.length; ++i)
+        if (memcmp((const char*)text.data + i, part.data, (size_t)part.length) == 0)
+            return i;
+    return SIZE_MAX;
+}
+
+static FlowValue replace_text(FlowValue source, FlowValue part, FlowValue replacement)
+{
+    if (!part.length)
+        return source;
+    size_t matches = 0;
+    for (size_t at = find_text(source, part, 0); at != SIZE_MAX;
+         at = find_text(source, part, at + (size_t)part.length))
+        ++matches;
+    if (!matches)
+        return source;
+    const size_t kept = (size_t)source.length - matches * (size_t)part.length;
+    if (replacement.length > (SIZE_MAX - kept) / matches)
+        fail("Replacement text is too large.");
+    const size_t size = kept + matches * (size_t)replacement.length;
+    char* output = text_buffer(size);
+    const char* bytes = source.data;
+    size_t read = 0, written = 0;
+    for (size_t at = find_text(source, part, 0); at != SIZE_MAX; at = find_text(source, part, read)) {
+        memcpy(output + written, bytes + read, at - read);
+        written += at - read;
+        if (replacement.length)
+            memcpy(output + written, replacement.data, (size_t)replacement.length);
+        written += (size_t)replacement.length;
+        read = at + (size_t)part.length;
+    }
+    memcpy(output + written, bytes + read, (size_t)source.length - read);
+    return string(output, size);
+}
+
+static int ascii_space(unsigned char value)
+{
+    return value == ' ' || (value >= '\t' && value <= '\r');
+}
+
+static FlowValue trimmed(FlowValue value)
+{
+    const char* text = value.data;
+    size_t first = 0, last = (size_t)value.length;
+    while (first < last && ascii_space((unsigned char)text[first]))
+        ++first;
+    while (first < last && ascii_space((unsigned char)text[last - 1]))
+        --last;
+    return string(text ? text + first : "", last - first);
+}
+
+static size_t path_root(const char* path, size_t length)
+{
+    if (!length)
+        return 0;
+#ifdef _WIN32
+    if (length >= 3 && path[1] == ':' && separator_at(path[2]))
+        return 3;
+    if (length >= 2 && separator_at(path[0]) && separator_at(path[1])) {
+        size_t end = 2;
+        for (int component = 0; component < 2; ++component) {
+            while (end < length && !separator_at(path[end]))
+                ++end;
+            if (end < length)
+                ++end;
+        }
+        return end;
+    }
+#endif
+    return separator_at(path[0]) ? 1 : 0;
+}
+
+static size_t extension_offset(const char* path, size_t length)
+{
+    size_t first = length, dot = length;
+    while (first && !separator_at(path[first - 1]))
+        --first;
+    while (dot > first && path[dot - 1] != '.')
+        --dot;
+    return dot > first + 1 ? dot - 1 : length;
+}
+
+static int save_name(FlowValue value)
+{
+    const unsigned char* name = value.data;
+    if (!value.length || value.length > 64)
+        return 0;
+    for (size_t i = 0; i < value.length; ++i) {
+        const unsigned char ch = name[i];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+              (ch >= '0' && ch <= '9') || ch == '-' || ch == '_'))
+            return 0;
+    }
+    return 1;
+}
+
+#ifdef _WIN32
+static FlowValue utf8_path(const wchar_t* wide, DWORD length)
+{
+    const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, (int)length, NULL, 0, NULL, NULL);
+    if (bytes <= 0)
+        return (FlowValue){0};
+    char* result = text_buffer((size_t)bytes);
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, (int)length, result, bytes, NULL, NULL))
+        return (FlowValue){0};
+    return string(result, (size_t)bytes);
+}
+
+static FlowValue save_environment_path(const wchar_t* variable)
+{
+    const DWORD capacity = GetEnvironmentVariableW(variable, NULL, 0);
+    if (!capacity || capacity > INT_MAX)
+        return (FlowValue){0};
+    wchar_t* wide = flow_allocate((uint64_t)capacity * sizeof(*wide));
+    const DWORD length = GetEnvironmentVariableW(variable, wide, capacity);
+    return !length || length >= capacity ? (FlowValue){0} : utf8_path(wide, length);
+}
+#endif
+
+static FlowValue executable_path(void)
+{
+#ifdef _WIN32
+    for (DWORD capacity = 512; capacity <= 32768; capacity *= 2) {
+        wchar_t* path = flow_allocate((uint64_t)capacity * sizeof(*path));
+        const DWORD length = GetModuleFileNameW(NULL, path, capacity);
+        if (!length)
+            break;
+        if (length < capacity)
+            return utf8_path(path, length);
+    }
+#elif defined(__APPLE__)
+    uint32_t capacity = 1024;
+    char* path = text_buffer(capacity);
+    if (_NSGetExecutablePath(path, &capacity) == 0)
+        return string(path, strlen(path));
+    path = text_buffer(capacity);
+    if (_NSGetExecutablePath(path, &capacity) == 0)
+        return string(path, strlen(path));
+#else
+    for (size_t capacity = 1024; capacity <= 65536; capacity *= 2) {
+        char* path = text_buffer(capacity);
+        const ssize_t length = readlink("/proc/self/exe", path, capacity);
+        if (length < 0)
+            break;
+        if ((size_t)length < capacity)
+            return string(path, (size_t)length);
+    }
+#endif
+    return (FlowValue){0};
+}
+
+static FlowValue asset_path(FlowValue relative)
+{
+    if (!relative.length || path_root(relative.data, (size_t)relative.length))
+        return relative;
+    const FlowValue executable = executable_path();
+    const char* path = executable.data;
+    size_t directory = (size_t)executable.length;
+    while (directory && !separator_at(path[directory - 1]))
+        --directory;
+    if (directory) {
+        const FlowValue nearby = join(string(path, directory), relative, 0);
+        if (file_exists(nearby))
+            return nearby;
+    }
+    return relative;
+}
+
+static FlowValue save_directory(void)
+{
+#ifdef _WIN32
+    const FlowValue override = save_environment_path(L"FLOWLANG_SAVE_ROOT");
+    return override.length ? override : save_environment_path(L"LOCALAPPDATA");
+#else
+    const char* override = getenv("FLOWLANG_SAVE_ROOT");
+    if (override && override[0])
+        return string(override, strlen(override));
+#ifndef __APPLE__
+    const char* xdg = getenv("XDG_DATA_HOME");
+    if (xdg && xdg[0] == '/')
+        return string(xdg, strlen(xdg));
+#endif
+    const char* home = getenv("HOME");
+    if (!home || home[0] != '/')
+        return (FlowValue){0};
+#ifdef __APPLE__
+    static const char child[] = "Library/Application Support";
+#else
+    static const char child[] = ".local/share";
+#endif
+    return join(string(home, strlen(home)), string(child, sizeof(child) - 1), home[strlen(home) - 1] != '/');
+#endif
+}
+
+static int ensure_directory(FlowValue path)
+{
+    const char* bytes = path.data;
+    const size_t root = path_root(bytes, (size_t)path.length);
+    if (!root)
+        return 0;
+    for (size_t i = root; i <= path.length; ++i) {
+        if (i < path.length && !separator_at(bytes[i]))
+            continue;
+        if (i == root || separator_at(bytes[i - 1]))
+            continue;
+        const PathCharacter* prefix = native_path(string(bytes, i));
+        if (!prefix)
+            return 0;
+#ifdef _WIN32
+        if (!CreateDirectoryW(prefix, NULL)) {
+            const DWORD attributes = GetFileAttributesW(prefix);
+            if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY))
+                return 0;
+        }
+#else
+        if (mkdir(prefix, 0700) != 0) {
+            struct stat info;
+            if (errno != EEXIST || stat(prefix, &info) != 0 || !S_ISDIR(info.st_mode))
+                return 0;
+        }
+#endif
+    }
+    return 1;
+}
+
+static FlowValue save_slot(FlowBuiltin operation, const FlowValue* arguments)
+{
+    const FlowValue app = arguments[0], slot = arguments[1];
+    if (!save_name(app) || !save_name(slot)) {
+        static const char invalid[] = "Use letters, digits, underscores, or hyphens for application and slot names.";
+        return operation == FLOW_SAVE_EXISTS ? (FlowValue){0} : string(invalid, sizeof(invalid) - 1);
+    }
+    const FlowValue base = save_directory();
+    if (!base.length || !path_root(base.data, (size_t)base.length)) {
+        static const char unavailable[] = "The user data folder is unavailable.";
+        return operation == FLOW_SAVE_EXISTS ? (FlowValue){0} : string(unavailable, sizeof(unavailable) - 1);
+    }
+    const FlowValue application = join(base, app, !separator_at(((const char*)base.data)[base.length - 1]));
+    const FlowValue filename = join(slot, string(".save", 5), 0);
+    const FlowValue path = join(application, filename, 1);
+    if (operation == FLOW_SAVE_EXISTS)
+        return (FlowValue){.bits = file_exists(path)};
+    if (operation == FLOW_SAVE_WRITE) {
+        if (!ensure_directory(application) || !write_file(path, arguments[2])) {
+            static const char error[] = "Could not write the save slot.";
+            return string(error, sizeof(error) - 1);
+        }
+        return (FlowValue){1, path.data, path.length};
+    }
+    const char* error = NULL;
+    FlowValue content = read_file(path, &error);
+    if (error) {
+        static const char missing[] = "The save slot could not be opened or read.";
+        return string(missing, sizeof(missing) - 1);
+    }
+    content.bits = 1;
+    return content;
+}
+
 void flow_standard_call(int builtin, const FlowValue* arguments, FlowValue* result)
 {
     const FlowValue left = arguments[0];
@@ -285,9 +556,22 @@ void flow_standard_call(int builtin, const FlowValue* arguments, FlowValue* resu
     case FLOW_CONSOLE_FLUSH:
         fflush(stdout);
         break;
+    case FLOW_SAVE_EXISTS:
+    case FLOW_SAVE_READ:
+    case FLOW_SAVE_WRITE:
+        output = save_slot((FlowBuiltin)builtin, arguments);
+        break;
     case FLOW_TEXT_LENGTH:
         output.bits = left.length;
         break;
+    case FLOW_TEXT_COMPARE: {
+        const size_t shared = (size_t)(left.length < right.length ? left.length : right.length);
+        const int order = shared ? memcmp(left.data, right.data, shared) : 0;
+        const int64_t result = order < 0 ? -1 : order > 0 ? 1 :
+            (left.length > right.length) - (left.length < right.length);
+        output.bits = (uint64_t)result;
+        break;
+    }
     case FLOW_TEXT_CONTAINS:
         if (right.length <= left.length)
             for (size_t i = 0; i <= left.length - right.length; ++i) {
@@ -323,11 +607,113 @@ void flow_standard_call(int builtin, const FlowValue* arguments, FlowValue* resu
         output = string(copy, (size_t)length);
         break;
     }
+    case FLOW_TEXT_FROM_UNSIGNED: {
+        char buffer[32];
+        const int length = snprintf(buffer, sizeof(buffer), "%" PRIu64, left.bits);
+        output = copy_text(buffer, (size_t)length);
+        break;
+    }
+    case FLOW_TEXT_FROM_CHAR: {
+        unsigned char buffer[4];
+        const size_t length = flow_encode_utf8((uint32_t)left.bits, buffer);
+        output = copy_text((const char*)buffer, length);
+        break;
+    }
     case FLOW_MATH_ABS: output = number(fabs(real(left))); break;
     case FLOW_MATH_MIN: output = number(fmin(real(left), real(right))); break;
     case FLOW_MATH_MAX: output = number(fmax(real(left), real(right))); break;
     case FLOW_MATH_SQRT: output = number(sqrt(real(left))); break;
     case FLOW_MATH_ROUND: output = number(round(real(left))); break;
+    case FLOW_MATH_FLOOR: output = number(floor(real(left))); break;
+    case FLOW_MATH_CEIL: output = number(ceil(real(left))); break;
+    case FLOW_MATH_TRUNC: output = number(trunc(real(left))); break;
+    case FLOW_MATH_SIN: output = number(sin(real(left))); break;
+    case FLOW_MATH_COS: output = number(cos(real(left))); break;
+    case FLOW_MATH_TAN: output = number(tan(real(left))); break;
+    case FLOW_MATH_EXP: output = number(exp(real(left))); break;
+    case FLOW_MATH_LOG: output = number(log(real(left))); break;
+    case FLOW_MATH_LOG10: output = number(log10(real(left))); break;
+    case FLOW_MATH_ATAN2: output = number(atan2(real(left), real(right))); break;
+    case FLOW_MATH_POW: output = number(pow(real(left), real(right))); break;
+    case FLOW_MATH_RANDOM: {
+        static int seeded;
+        if (!seeded) {
+            srand((unsigned)time(NULL));
+            seeded = 1;
+        }
+        output = number((double)rand() / ((double)RAND_MAX + 1.0));
+        break;
+    }
+    case FLOW_TEXT_TRIM: {
+        const FlowValue value = trimmed(left);
+        output = copy_text(value.data, (size_t)value.length);
+        break;
+    }
+    case FLOW_TEXT_UPPER:
+    case FLOW_TEXT_LOWER: {
+        char* mapped = text_buffer((size_t)left.length);
+        for (size_t i = 0; i < left.length; ++i) {
+            const char ch = bytes[i];
+            if (builtin == FLOW_TEXT_UPPER && ch >= 'a' && ch <= 'z')
+                mapped[i] = ch - 'a' + 'A';
+            else if (builtin == FLOW_TEXT_LOWER && ch >= 'A' && ch <= 'Z')
+                mapped[i] = ch - 'A' + 'a';
+            else
+                mapped[i] = ch;
+        }
+        output = string(mapped, (size_t)left.length);
+        break;
+    }
+    case FLOW_TEXT_INDEX_OF: {
+        const size_t found = find_text(left, right, 0);
+        output.bits = found == SIZE_MAX ? UINT64_MAX : (uint64_t)found;
+        break;
+    }
+    case FLOW_TEXT_REPLACE: output = replace_text(left, right, arguments[2]); break;
+    case FLOW_TEXT_REPEAT: {
+        if (index < 0 || (left.length && (uint64_t)index > SIZE_MAX / left.length))
+            fail("Text.Repeat count is out of range.");
+        const size_t length = (size_t)left.length * (size_t)index;
+        char* repeated = text_buffer(length);
+        for (size_t offset = 0; offset < length; offset += (size_t)left.length)
+            memcpy(repeated + offset, bytes, (size_t)left.length);
+        output = string(repeated, length);
+        break;
+    }
+    case FLOW_CONVERT_INTEGER:
+    case FLOW_CONVERT_NUMBER: {
+        const FlowValue input = trimmed(left);
+        const char* value = copy_text(input.data, (size_t)input.length).data;
+        char* end = NULL;
+        errno = 0;
+        output = right;
+        if (builtin == FLOW_CONVERT_INTEGER) {
+            const intmax_t parsed = strtoimax(value, &end, 10);
+            if (!errno && end != value && end == value + input.length && parsed >= INT64_MIN && parsed <= INT64_MAX)
+                output.bits = (uint64_t)parsed;
+        } else {
+            const double parsed = strtod(value, &end);
+            if (!errno && end != value && end == value + input.length && isfinite(parsed))
+                output = number(parsed);
+        }
+        break;
+    }
+    case FLOW_CONVERT_BOOLEAN: {
+        const FlowValue input = trimmed(left);
+        output = right;
+        if (input.length == 4 && memcmp(input.data, "true", 4) == 0)
+            output.bits = 1;
+        else if (input.length == 5 && memcmp(input.data, "false", 5) == 0)
+            output.bits = 0;
+        break;
+    }
+    case FLOW_CONVERT_FROM_BOOL: output = left.bits ? string("true", 4) : string("false", 5); break;
+    case FLOW_CONVERT_FROM_NUMBER: {
+        char buffer[64];
+        const int length = snprintf(buffer, sizeof(buffer), "%.17g", real(left));
+        output = copy_text(buffer, length > 0 && length < (int)sizeof(buffer) ? (size_t)length : 0);
+        break;
+    }
     case FLOW_FILE_EXISTS: output.bits = file_exists(left); break;
     case FLOW_FILE_READ_TEXT:
     case FLOW_FILE_TRY_READ_TEXT: {
@@ -342,6 +728,22 @@ void flow_standard_call(int builtin, const FlowValue* arguments, FlowValue* resu
         break;
     }
     case FLOW_FILE_WRITE_TEXT: output.bits = write_file(left, right); break;
+    case FLOW_FILE_READ_BYTES: {
+        const char* error = NULL;
+        const FlowValue data = read_file(left, &error);
+        if (error)
+            fail(error);
+        output.data = flow_byte_list_from(data.data, (size_t)data.length);
+        break;
+    }
+    case FLOW_FILE_WRITE_BYTES: {
+        void* list = (void*)right.data;
+        const int64_t count = flow_collection_count(list);
+        char* data = text_buffer((size_t)count);
+        flow_byte_list_copy(list, data);
+        output.bits = write_file(left, string(data, (size_t)count));
+        break;
+    }
     case FLOW_PATH_JOIN: {
         const char* name = right.data;
         const int absolute = right.length && separator_at(name[0]);
@@ -366,6 +768,43 @@ void flow_standard_call(int builtin, const FlowValue* arguments, FlowValue* resu
             first = dot > first + 1 ? dot - 1 : (size_t)left.length;
         }
         output = copy_text(bytes + first, (size_t)left.length - first);
+        break;
+    }
+    case FLOW_PATH_ABSOLUTE: output.bits = path_root(bytes, (size_t)left.length) != 0; break;
+    case FLOW_PATH_ASSET: output = asset_path(left); break;
+    case FLOW_PATH_SEPARATOR:
+#ifdef _WIN32
+        output = string("\\", 1);
+#else
+        output = string("/", 1);
+#endif
+        break;
+    case FLOW_PATH_PARENT: {
+        const size_t root = path_root(bytes, (size_t)left.length);
+        size_t end = (size_t)left.length;
+        while (end > root && separator_at(bytes[end - 1]))
+            --end;
+        while (end > root && !separator_at(bytes[end - 1]))
+            --end;
+        while (end > root && separator_at(bytes[end - 1]))
+            --end;
+        output = copy_text(bytes, end);
+        break;
+    }
+    case FLOW_PATH_STEM: {
+        size_t first = (size_t)left.length;
+        while (first && !separator_at(bytes[first - 1]))
+            --first;
+        const size_t end = extension_offset(bytes, (size_t)left.length);
+        output = copy_text(bytes ? bytes + first : "", end - first);
+        break;
+    }
+    case FLOW_PATH_CHANGE_EXTENSION: {
+        const size_t end = extension_offset(bytes, (size_t)left.length);
+        FlowValue extension = right;
+        if (right.length && ((const char*)right.data)[0] != '.')
+            extension = join(string(".", 1), right, 0);
+        output = join(string(bytes ? bytes : "", end), extension, 0);
         break;
     }
     case FLOW_JSON_PARSE:
@@ -432,6 +871,20 @@ void flow_standard_call(int builtin, const FlowValue* arguments, FlowValue* resu
         if (!text)
             fail("Json.Stringify could not write the value.");
         output = string(text, length);
+        break;
+    }
+    case FLOW_JSON_QUOTE: {
+        yyjson_mut_doc* document = yyjson_mut_doc_new(&json_allocator);
+        yyjson_mut_val* value = document ? yyjson_mut_strncpy(document, bytes ? bytes : "", (size_t)left.length) : NULL;
+        if (!value)
+            fail("Json.Quote could not allocate a JSON string.");
+        yyjson_mut_doc_set_root(document, value);
+        size_t length = 0;
+        const char* quoted = yyjson_mut_write_opts(document, 0, &json_allocator, &length, NULL);
+        yyjson_mut_doc_free(document);
+        if (!quoted)
+            fail("Json.Quote could not encode the string.");
+        output = string(quoted, length);
         break;
     }
     }
