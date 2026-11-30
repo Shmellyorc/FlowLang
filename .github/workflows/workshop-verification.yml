@@ -1,7 +1,7 @@
 name: SDL Workshop native graphics
 on:
   push:
-    branches: [verify/sdl-workshop-publish]
+    branches: [verify/sdl-workshop-metal]
   workflow_dispatch:
 
 permissions:
@@ -17,8 +17,6 @@ jobs:
         include:
           - target: macos-x64
             runner: macos-15-intel
-          - target: macos-arm64
-            runner: macos-15
     runs-on: ${{ matrix.runner }}
     env:
       VERIFY_TARGET: ${{ matrix.target }}

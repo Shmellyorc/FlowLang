@@ -45,6 +45,21 @@ static void *create(SDL_Window *window, enum FlowBackend backend, int width, int
     gpu->backend = backend;
     gpu->device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_DXIL |
         SDL_GPU_SHADERFORMAT_SPIRV, false, names[backend]);
+#if defined(__APPLE__) && defined(__x86_64__)
+    if (!gpu->device && backend == BACKEND_METAL) {
+        // Mac1 GPUs can draw to the ordinary SDR swapchain and sample sprites.
+        // Engine2D does not render into sRGB textures.
+        const SDL_PropertiesID properties = SDL_CreateProperties();
+        if (properties) {
+            if (SDL_SetStringProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "metal") &&
+                SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false) &&
+                SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true) &&
+                SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_METAL_ALLOW_MACFAMILY1_BOOLEAN, true))
+                gpu->device = SDL_CreateGPUDeviceWithProperties(properties);
+            SDL_DestroyProperties(properties);
+        }
+    }
+#endif
     if (gpu->device)
         gpu->renderer = SDL_CreateGPURenderer(gpu->device, window);
     if (!gpu->renderer ||
