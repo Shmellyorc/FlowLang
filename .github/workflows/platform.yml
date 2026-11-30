@@ -79,15 +79,41 @@ jobs:
           else
             zstd --long=30 -dc "$RUNNER_TEMP/$LLVM_ASSET" | tar --strip-components=1 -xf - -C "$RUNNER_TEMP/llvm"
           fi
-      - name: Restore macOS LLVM build
+      - name: Install the packaged LLVM release on macOS
         if: runner.os == 'macOS'
+        id: mac-llvm
+        continue-on-error: true
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: flowlang-llvm
+          create-args: >-
+            llvmdev=${{ env.LLVM_VERSION }}
+            clang=${{ env.LLVM_VERSION }}=default_nocfg*
+            lld=${{ env.LLVM_VERSION }}
+          condarc: |
+            channels:
+              - conda-forge
+            channel_priority: strict
+          init-shell: none
+          generate-run-shell: false
+      - name: Select the packaged LLVM prefix
+        if: runner.os == 'macOS' && steps.mac-llvm.outcome == 'success'
+        shell: bash
+        env:
+          PACKAGED_LLVM: ${{ steps.mac-llvm.outputs.environment-path }}
+        run: |
+          test -f "$PACKAGED_LLVM/lib/cmake/llvm/LLVMConfig.cmake"
+          test "$("$PACKAGED_LLVM/bin/llvm-config" --version)" = "$LLVM_VERSION"
+          echo "FLOWLANG_LLVM_PREFIX=$PACKAGED_LLVM" >> "$GITHUB_ENV"
+      - name: Restore macOS LLVM build
+        if: runner.os == 'macOS' && steps.mac-llvm.outcome != 'success'
         id: llvm-cache
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/llvm
           key: llvm-${{ env.LLVM_VERSION }}-${{ matrix.target }}-clang-lld-v1
       - name: Build the LLVM release on macOS
-        if: runner.os == 'macOS' && steps.llvm-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'macOS' && steps.mac-llvm.outcome != 'success' && steps.llvm-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           asset="llvm-project-$LLVM_VERSION.src.tar.xz"
@@ -103,14 +129,15 @@ jobs:
       - name: Build Studio and the publishing tools
         shell: bash
         run: |
-          echo "$RUNNER_TEMP/llvm/bin" >> "$GITHUB_PATH"
+          llvm_prefix="${FLOWLANG_LLVM_PREFIX:-$RUNNER_TEMP/llvm}"
+          echo "$llvm_prefix/bin" >> "$GITHUB_PATH"
           extra=()
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             extra+=("-DCMAKE_TOOLCHAIN_FILE=$(cygpath -m "$FLOWLANG_VCPKG_TOOLCHAIN")")
             extra+=("-DVCPKG_TARGET_TRIPLET=$FLOWLANG_VCPKG_TRIPLET")
           fi
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$QT_PREFIX;$RUNNER_TEMP/llvm" "${extra[@]}"
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX;$llvm_prefix" "${extra[@]}"
           cmake --build build --parallel 3
       - name: Test Studio and the published inventory
         shell: bash
