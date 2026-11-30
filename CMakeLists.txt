@@ -58,6 +58,16 @@ FetchContent_Declare(bdwgc
     EXCLUDE_FROM_ALL
 )
 FetchContent_MakeAvailable(bdwgc)
+if(MSVC)
+    # BDWGC uses libatomic_ops headers with the MSVC C compiler.
+    FetchContent_Declare(libatomic_ops
+        URL "https://github.com/bdwgc/libatomic_ops/releases/download/v7.10.0/libatomic_ops-7.10.0.tar.gz"
+        URL_HASH SHA256=0db3ebff755db170f65e74a64ec4511812e9ee3185c232eeffeacd274190dfb0
+        SOURCE_SUBDIR headers-only
+    )
+    FetchContent_MakeAvailable(libatomic_ops)
+    target_include_directories(gc PRIVATE "${libatomic_ops_SOURCE_DIR}/src")
+endif()
 
 add_library(flow_runtime runtime/runtime.c runtime/collection.c runtime/standard.c runtime/console.c
     runtime/vendor/yyjson/yyjson.c)

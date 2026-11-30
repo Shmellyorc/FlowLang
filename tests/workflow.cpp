@@ -482,11 +482,13 @@ void Workflow::collectionsWorkshop()
     auto* typeItem = matches.front();
     QCOMPARE(typeItem->parent()->text(0), "Types");
     explorer->itemActivated(typeItem, 0);
-    const auto sheets = window.findChildren<flow::studio::Sheet*>();
-    const auto typeSheet = std::ranges::find_if(sheets, [&](const auto* candidate) { return candidate->path() == typePath; });
-    QVERIFY(typeSheet != sheets.end());
-    QCOMPARE((*typeSheet)->document().kind, SheetKind::Types);
-    auto* typesTree = (*typeSheet)->findChild<QTreeWidget*>("eventSheet");
+    auto* tabs = window.findChild<QTabWidget*>("sourceTabs");
+    QVERIFY(tabs);
+    auto* typeSheet = qobject_cast<flow::studio::Sheet*>(tabs->currentWidget());
+    QVERIFY(typeSheet);
+    QCOMPARE(QFileInfo(typeSheet->path()).canonicalFilePath(), QFileInfo(typePath).canonicalFilePath());
+    QCOMPARE(typeSheet->document().kind, SheetKind::Types);
+    auto* typesTree = typeSheet->findChild<QTreeWidget*>("eventSheet");
     QCOMPARE(typesTree->topLevelItem(0)->text(0), "Enum Status");
     QCOMPARE(typesTree->topLevelItem(0)->child(0)->text(0), "Ready");
     QCOMPARE(typesTree->topLevelItem(0)->child(1)->text(0), "Sold");
@@ -519,7 +521,7 @@ void Workflow::collectionsWorkshop()
     QCOMPARE(published.exitCode(), 0);
     QCOMPARE(QString::fromUtf8(published.readAllStandardOutput().replace("\r\n", "\n")), expected);
 
-    auto documents = std::vector{sheet->document(), (*typeSheet)->document()};
+    auto documents = std::vector{sheet->document(), typeSheet->document()};
     std::get<SetGlobal>(findBlock(documents[0], "set-headline")->content).value = "\"unfinished";
     const auto invalid = analyze(documents);
     QVERIFY(!invalid);
@@ -530,7 +532,6 @@ void Workflow::collectionsWorkshop()
     QVERIFY(newSheet);
     QCOMPARE(newSheet->kind, SheetKind::Types);
     QVERIFY(newSheet->blocks.empty());
-    auto* tabs = window.findChild<QTabWidget*>("sourceTabs");
     auto* definitions = qobject_cast<flow::studio::Sheet*>(tabs->currentWidget());
     QVERIFY(definitions);
     auto* definitionTree = definitions->findChild<QTreeWidget*>("eventSheet");

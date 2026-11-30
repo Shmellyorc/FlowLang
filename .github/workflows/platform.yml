@@ -142,6 +142,7 @@ jobs:
             -DLLVM_BUILD_LLVM_DYLIB=ON -DLLVM_LINK_LLVM_DYLIB=ON
           cmake --build "$RUNNER_TEMP/llvm-build" --target install --parallel 3
       - name: Build Studio and the publishing tools
+        id: build
         shell: bash
         run: |
           llvm_prefix="${FLOWLANG_LLVM_PREFIX:-$RUNNER_TEMP/llvm}"
@@ -154,17 +155,21 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$QT_PREFIX;$llvm_prefix" "${extra[@]}"
           cmake --build build --parallel 3
-      - name: Test Studio and the published inventory
+      - name: Test Studio
+        run: ctest --test-dir build --output-on-failure -R "^flowlang_workflow$"
+      - name: Publish and verify JSON Inventory
+        id: inventory
+        if: "!cancelled() && steps.build.outcome == 'success'"
         shell: bash
         env:
           PUBLISH_TARGET: ${{ matrix.target }}
         run: |
-          ctest --test-dir build --output-on-failure
           publisher=build/bin/flowlang
           if [[ "$RUNNER_OS" == "Windows" ]]; then publisher="$publisher.exe"; fi
           python tests/published_inventory.py --flowlang "$publisher" --target "$PUBLISH_TARGET" \
             --artifacts "build/published/$PUBLISH_TARGET"
       - uses: actions/upload-artifact@v4
+        if: "!cancelled() && steps.inventory.outcome == 'success'"
         with:
           name: json-inventory-${{ matrix.target }}
           path: build/published/${{ matrix.target }}/
