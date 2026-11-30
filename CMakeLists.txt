@@ -56,6 +56,11 @@ set(BUILD_SHARED_LIBS OFF)
 set(build_cord OFF)
 set(enable_docs OFF)
 set(install_headers OFF)
+if(APPLE)
+    # Darwin registers writable sections from loaded frameworks as GC roots.
+    # The graphics and audio frameworks can exceed the default root table.
+    set(enable_large_config ON)
+endif()
 FetchContent_Declare(bdwgc
     URL "https://github.com/bdwgc/bdwgc/releases/download/v8.2.12/gc-8.2.12.tar.gz"
     URL_HASH SHA256=42e5194ad06ab6ffb806c83eb99c03462b495d979cda782f3c72c08af833cd4e
