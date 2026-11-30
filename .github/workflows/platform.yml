@@ -15,8 +15,8 @@ jobs:
         include:
           - { target: linux-x64, runner: ubuntu-24.04, qt-host: linux, qt-arch: linux_gcc_64, arch: x64, llvm-asset: LLVM-23.1.6-Linux-X64.tar.zst }
           - { target: linux-arm64, runner: ubuntu-24.04-arm, qt-host: linux_arm64, qt-arch: linux_gcc_arm64, arch: arm64, llvm-asset: LLVM-23.1.6-Linux-ARM64.tar.zst }
-          - { target: windows-x64, runner: windows-2022, qt-host: windows, qt-arch: win64_msvc2022_64, arch: x64, llvm-asset: clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.zst }
-          - { target: windows-arm64, runner: windows-11-arm, qt-host: windows_arm64, qt-arch: win64_msvc2022_arm64, arch: arm64, llvm-asset: clang+llvm-23.1.6-aarch64-pc-windows-msvc.tar.zst }
+          - { target: windows-x64, runner: windows-2022, qt-host: windows, qt-arch: win64_msvc2022_64, arch: x64, conda-platform: win-64 }
+          - { target: windows-arm64, runner: windows-11-arm, qt-host: windows_arm64, qt-arch: win64_msvc2022_arm64, arch: arm64, conda-platform: win-arm64 }
           - { target: macos-x64, runner: macos-15-intel, qt-host: mac, qt-arch: clang_64, arch: x64 }
           - { target: macos-arm64, runner: macos-15, qt-host: mac, qt-arch: clang_64, arch: arm64 }
     env:
@@ -38,36 +38,6 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.arch }}
-      - name: Restore Windows LLVM link dependencies
-        if: runner.os == 'Windows'
-        id: vcpkg-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/flowlang-vcpkg-cache
-          key: llvm-link-deps-${{ matrix.arch }}-windows-static-md-v1
-      - name: Install the Windows LLVM link dependencies
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
-        run: |
-          $root = $env:VCPKG_INSTALLATION_ROOT
-          if (-not $root) {
-            $root = Split-Path (Get-Command vcpkg).Source
-          }
-          $triplet = "$env:TARGET_ARCH-windows-static-md"
-          $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $env:RUNNER_TEMP "flowlang-vcpkg-cache"
-          New-Item -ItemType Directory -Path $env:VCPKG_DEFAULT_BINARY_CACHE -Force | Out-Null
-          & (Join-Path $root "vcpkg.exe") install "zlib:$triplet" "zstd:$triplet" "libxml2:$triplet"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "FLOWLANG_VCPKG_TOOLCHAIN=$(Join-Path $root 'scripts/buildsystems/vcpkg.cmake')" >> $env:GITHUB_ENV
-          "FLOWLANG_VCPKG_TRIPLET=$triplet" >> $env:GITHUB_ENV
-      - name: Save Windows LLVM link dependencies
-        if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/flowlang-vcpkg-cache
-          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Install Qt
         shell: bash
         env:
@@ -82,18 +52,37 @@ jobs:
           echo "QT_PREFIX=$qt_prefix" >> "$GITHUB_ENV"
           echo "$qt_prefix/bin" >> "$GITHUB_PATH"
       - name: Download a verified LLVM release
-        if: runner.os != 'macOS'
+        if: runner.os == 'Linux'
         shell: bash
         env:
           LLVM_ASSET: ${{ matrix.llvm-asset }}
         run: |
           python tests/release_archive.py llvm/llvm-project "llvmorg-$LLVM_VERSION" "$LLVM_ASSET" "$RUNNER_TEMP/$LLVM_ASSET"
           mkdir -p "$RUNNER_TEMP/llvm"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            zstd --long=30 -dc "$RUNNER_TEMP/$LLVM_ASSET" | /c/Windows/System32/tar.exe --strip-components=1 -xf - -C "$RUNNER_TEMP/llvm"
-          else
-            zstd --long=30 -dc "$RUNNER_TEMP/$LLVM_ASSET" | tar --strip-components=1 -xf - -C "$RUNNER_TEMP/llvm"
-          fi
+          zstd --long=30 -dc "$RUNNER_TEMP/$LLVM_ASSET" | tar --strip-components=1 -xf - -C "$RUNNER_TEMP/llvm"
+      - name: Install the DLL CRT build of LLVM on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CONDA_PLATFORM: ${{ matrix.conda-platform }}
+        run: |
+          $asset = "micromamba-$env:CONDA_PLATFORM.exe"
+          $micromamba = Join-Path $env:RUNNER_TEMP $asset
+          python tests/release_archive.py mamba-org/micromamba-releases 2.10.0-0 $asset $micromamba
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sdk = Join-Path $env:RUNNER_TEMP "flowlang-llvm"
+          & $micromamba create --yes --root-prefix (Join-Path $env:RUNNER_TEMP "mamba") `
+            --prefix $sdk --platform $env:CONDA_PLATFORM --override-channels --channel conda-forge `
+            "llvmdev=$env:LLVM_VERSION" "clang=$env:LLVM_VERSION=default_nocfg*" "lld=$env:LLVM_VERSION" zlib libxml2-devel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $prefix = Join-Path $sdk "Library"
+          $env:PATH = "$(Join-Path $prefix 'bin');$env:PATH"
+          $version = & (Join-Path $prefix "bin/llvm-config.exe") --version
+          if ($LASTEXITCODE -ne 0 -or $version -ne $env:LLVM_VERSION) {
+            throw "Expected LLVM $env:LLVM_VERSION, got $version"
+          }
+          "FLOWLANG_LLVM_PREFIX=$($prefix.Replace('\', '/'))" >> $env:GITHUB_ENV
+          (Join-Path $prefix "bin") >> $env:GITHUB_PATH
       - name: Install the packaged LLVM release on macOS
         if: runner.os == 'macOS'
         id: mac-llvm
@@ -147,13 +136,8 @@ jobs:
         run: |
           llvm_prefix="${FLOWLANG_LLVM_PREFIX:-$RUNNER_TEMP/llvm}"
           echo "$llvm_prefix/bin" >> "$GITHUB_PATH"
-          extra=()
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            extra+=("-DCMAKE_TOOLCHAIN_FILE=$(cygpath -m "$FLOWLANG_VCPKG_TOOLCHAIN")")
-            extra+=("-DVCPKG_TARGET_TRIPLET=$FLOWLANG_VCPKG_TRIPLET")
-          fi
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$QT_PREFIX;$llvm_prefix" "${extra[@]}"
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX;$llvm_prefix"
           cmake --build build --parallel 3
       - name: Test Studio
         run: ctest --test-dir build --output-on-failure -R "^flowlang_workflow$"
