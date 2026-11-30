@@ -136,8 +136,12 @@ jobs:
         run: |
           llvm_prefix="${FLOWLANG_LLVM_PREFIX:-$RUNNER_TEMP/llvm}"
           echo "$llvm_prefix/bin" >> "$GITHUB_PATH"
+          compilers=()
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            compilers+=("-DCMAKE_C_COMPILER=cl" "-DCMAKE_CXX_COMPILER=cl")
+          fi
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$QT_PREFIX;$llvm_prefix"
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX;$llvm_prefix" "${compilers[@]}"
           cmake --build build --parallel 3
       - name: Test Studio
         run: ctest --test-dir build --output-on-failure -R "^flowlang_workflow$"
