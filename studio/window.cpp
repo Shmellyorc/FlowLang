@@ -5055,6 +5055,7 @@ void Window::showProjectFile()
     tabs->addTab(resources, tr("Files"));
     panel->addWidget(tabs, 1);
     auto* status = new QLabel(&dialog);
+    status->setObjectName("projectSettingsStatus");
     status->setWordWrap(true);
     panel->addWidget(status);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);

@@ -10,7 +10,7 @@
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QSettings>
-#include <QTemporaryFile>
+#include <QTemporaryDir>
 #include <QUuid>
 
 #include <algorithm>
@@ -1237,11 +1237,11 @@ std::expected<void, QString> write(const QString& path, const Project& project)
     const auto failure = [&](const QString& detail) {
         return std::unexpected(QStringLiteral("Could not save project settings to %1. %2").arg(path, detail));
     };
-    QTemporaryFile temporary(directory.filePath(QStringLiteral(".flowlang-project-XXXXXX")));
-    if (!temporary.open())
+    QTemporaryDir temporary(directory.filePath(QStringLiteral(".flowlang-project-XXXXXX")));
+    if (!temporary.isValid())
         return failure(temporary.errorString());
-    temporary.close();
-    QSettings settings(temporary.fileName(), QSettings::IniFormat);
+    const auto settingsPath = temporary.filePath("project.ini");
+    QSettings settings(settingsPath, QSettings::IniFormat);
     settings.setValue("Project/Version", schemaVersion);
     settings.setValue("Project/Id", text(project.id));
     settings.setValue("Project/Name", text(project.name));
@@ -1322,7 +1322,7 @@ std::expected<void, QString> write(const QString& path, const Project& project)
     settings.sync();
     if (settings.status() != QSettings::NoError)
         return failure(QStringLiteral("Could not prepare the settings file in the project folder."));
-    QFile encoded(temporary.fileName());
+    QFile encoded(settingsPath);
     if (!encoded.open(QIODevice::ReadOnly))
         return failure(encoded.errorString());
     const auto bytes = encoded.readAll();

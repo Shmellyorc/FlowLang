@@ -24,6 +24,16 @@ jobs:
             sdk-platform: windows
             gl-sha: 08145a3717e0c1be0d97b74b53070f14eb39cb2f7de22f84fe20d1a581299c12
             vk-sha: edbf9dc491e346f725730a7cc264e16baba1a7e8df9789153bbd38fb26ab9d3d
+          - runner: windows-11-arm
+            target: windows-arm64
+            arch: arm64
+            qt-host: windows_arm64
+            qt-arch: win64_msvc2022_arm64
+            conda-platform: win-arm64
+            micromamba-sha256: 1fcb3463c684d02366a3d447c153d00922decb16999eef7fb4634d0942a9093e
+            sdk-platform: warm
+            gl-sha: c74c960c0416f3fa7f55dd877c34bbb1408f097cdf20a5638cd10ac1c90ae3c5
+            vk-sha: bbf2deb5e5e3ea5a1e117a60ca6ed49c155e0dc62eed9c72db32ca2d201ccec1
     env:
       LLVM_VERSION: 23.1.6
       QT_VERSION: 6.12.1

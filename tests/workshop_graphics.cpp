@@ -91,11 +91,13 @@ int main(int argc, char** argv)
         auto* dialog = QApplication::activeModalWidget();
         auto* combo = dialog ? dialog->findChild<QComboBox*>("projectGameRenderer") : nullptr;
         auto* support = dialog ? dialog->findChild<QLabel*>("projectGameRendererSupport") : nullptr;
+        auto* status = dialog ? dialog->findChild<QLabel*>("projectSettingsStatus") : nullptr;
         auto* buttons = dialog ? dialog->findChild<QDialogButtonBox*>() : nullptr;
-        require(combo && support && buttons, "Missing renderer controls in Project Settings.");
+        require(combo && support && status && buttons, "Missing renderer controls in Project Settings.");
         combo->setCurrentText(QString::fromLatin1(renderer));
         require(support->text().contains("Available"), qPrintable(support->text()));
         buttons->button(QDialogButtonBox::Save)->click();
+        require(!dialog->isVisible(), qPrintable("Project Settings stayed open after Save. " + status->text()));
     });
     action("viewProjectFile")->trigger();
     qInfo("Saved Workshop renderer selection.");
