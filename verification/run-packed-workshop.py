@@ -19,7 +19,7 @@ def verify(root, build, backend, moltenvk):
         "libflow_game.a": build / "lib/libflow_game.a",
         "libflow_runtime.a": build / "lib/libflow_runtime.a",
         "libgc.a": build / "lib/libgc.a",
-        "libflow_sdl3.a": build / "share/flowlang/kits/macos-x64/libflow_sdl3.a",
+        "libflow_sdl3.a": build / "share/flowlang/kits/macos-arm64/libflow_sdl3.a",
     }
     binary.parent.mkdir(exist_ok=True)
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
