@@ -22,7 +22,7 @@ jobs:
           glslc --target-env=vulkan1.1 runtime/render/shaders/sprite.frag -o probe-build/sprite.frag.spv
           sdl="$(brew --prefix sdl3)"
           headers="$(brew --prefix vulkan-headers)"
-          xcrun clang++ -std=c++23 -O2 -I. -I"$sdl/include" -I"$headers/include" \
+          xcrun clang++ -std=c++23 -g -O1 -I. -I"$sdl/include" -I"$headers/include" \
             tests/render_probe.cpp runtime/render/renderer.cpp runtime/render/sdlwindow.cpp \
             runtime/render/vulkan.cpp -L"$sdl/lib" -Wl,-rpath,"$sdl/lib" -lSDL3 \
             -o probe-build/flowlang-render-probe
@@ -30,5 +30,18 @@ jobs:
         run: |
           dylib="$(find -L "$(brew --prefix molten-vk)" -name 'libMoltenVK.dylib' -print -quit)"
           test -f "$dylib"
-          SDL_VULKAN_LIBRARY="$dylib" ./probe-build/flowlang-render-probe \
-            probe-build/sprite.vert.spv probe-build/sprite.frag.spv
+          system_profiler SPDisplaysDataType
+          export SDL_VULKAN_LIBRARY="$dylib"
+          export MVK_CONFIG_LOG_LEVEL=4
+          args=(probe-build/sprite.vert.spv probe-build/sprite.frag.spv)
+          if ./probe-build/flowlang-render-probe "${args[@]}"; then
+            exit 0
+          else
+            result=$?
+          fi
+          xcrun lldb --batch -o 'settings set target.disable-aslr false' -o run -k 'thread backtrace all' \
+            -- ./probe-build/flowlang-render-probe "${args[@]}" || true
+          for report in "$HOME"/Library/Logs/DiagnosticReports/flowlang-render-probe*.ips; do
+            if [[ -f "$report" ]]; then head -c 40000 "$report"; fi
+          done
+          exit "$result"
