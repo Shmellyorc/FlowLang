@@ -34,7 +34,7 @@ jobs:
           curl --fail --location --retry 3 https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar -o build/MoltenVK.tar
           echo 'f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e  build/MoltenVK.tar' | shasum -a 256 -c -
           tar -xf build/MoltenVK.tar -C build MoltenVK/LICENSE MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib
-          xcrun lipo -verify_arch x86_64 arm64 build/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib
+          xcrun lipo build/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib -verify_arch x86_64 arm64
       - uses: actions/cache@v4
         id: sdl-sdk
         with:
