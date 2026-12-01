@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 
 def instrument(source, backend):
@@ -79,6 +80,10 @@ backend_names = {"opengl": "OpenGL", "vulkan": "Vulkan"}
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        import ctypes
+        # Surface process startup failures in the log instead of opening a modal OS dialog.
+        ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workshop", type=lambda value: Path(value).resolve())
     parser.add_argument("output", type=lambda value: Path(value).resolve())

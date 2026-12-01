@@ -14,12 +14,17 @@
 #include <QTest>
 #include <QTimer>
 
+#include <cstdio>
+#include <cstdlib>
+
 namespace {
 
 void require(bool condition, const char* detail)
 {
-    if (!condition)
-        qFatal("%s", detail);
+    if (condition)
+        return;
+    std::fprintf(stderr, "%s\n", detail);
+    std::exit(EXIT_FAILURE);
 }
 
 void chooseFile(const QString& path)
@@ -50,8 +55,13 @@ void await(const std::function<bool()>& ready, const QPlainTextEdit& output, con
 int main(int argc, char** argv)
 {
     require(argc == 5, "Expected project, executable destination, target ID, and renderer.");
+    qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& message) {
+        std::fprintf(stderr, "%s\n", qPrintable(message));
+    });
+    qInfo("Starting Workshop graphics check.");
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
+    qInfo("Qt application initialized.");
     app.setOrganizationName("FlowLangGraphicsVerification");
     app.setApplicationName("FlowLang Studio");
     const QFileInfo product(QString::fromUtf8(argv[2]));
@@ -67,6 +77,7 @@ int main(int argc, char** argv)
     };
     chooseFile(QString::fromUtf8(argv[1]));
     action("openProject")->trigger();
+    qInfo("Opened Workshop project.");
     auto* target = studio.findChild<QComboBox*>("targetValue");
     require(target, "Missing target selector.");
     const int targetIndex = target->findData(QString::fromUtf8(argv[3]));
@@ -87,6 +98,7 @@ int main(int argc, char** argv)
         buttons->button(QDialogButtonBox::Save)->click();
     });
     action("viewProjectFile")->trigger();
+    qInfo("Saved Workshop renderer selection.");
     auto* output = studio.findChild<QPlainTextEdit*>("applicationOutput");
     require(output, "Missing Studio output.");
     action("runProject")->trigger();

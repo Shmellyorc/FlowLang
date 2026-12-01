@@ -181,5 +181,9 @@ jobs:
           "SDL_VULKAN_LIBRARY=$($loader.FullName)" >> $env:GITHUB_ENV
       - name: Run and publish packed Workshop from Studio with both renderers
         shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
+          $env:PATH = "$env:QT_PREFIX/bin;$env:FLOWLANG_LLVM_PREFIX/bin;$env:PATH"
+          $env:QT_PLUGIN_PATH = "$env:QT_PREFIX/plugins"
           python tests/workshop_graphics.py examples/opengl-workshop build/results --target "${{ matrix.target }}" --studio build/flow/bin/flowlang_workshop_graphics.exe
