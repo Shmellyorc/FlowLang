@@ -1,0 +1,57 @@
+name: Packed macOS Workshop
+on:
+  push:
+    branches: [verify/packed-macos-workshop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workshop:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      # The hosted Intel VM's Metal device aborts in the argument-encoder capability probe.
+      MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS: '0'
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install graphics and build dependencies
+        run: brew install sdl3 vulkan-headers shaderc molten-vk ninja
+      - name: Verify that MoltenVK presents indexed, textured frames
+        run: |
+          mkdir -p build/probe
+          glslc --target-env=vulkan1.1 runtime/render/shaders/sprite.vert -o build/probe/sprite.vert.spv
+          glslc --target-env=vulkan1.1 runtime/render/shaders/sprite.frag -o build/probe/sprite.frag.spv
+          sdl="$(brew --prefix sdl3)"
+          headers="$(brew --prefix vulkan-headers)"
+          xcrun clang++ -std=c++23 -O2 -I. -I"$sdl/include" -I"$headers/include" \
+            tests/render_probe.cpp runtime/render/renderer.cpp runtime/render/sdlwindow.cpp \
+            runtime/render/vulkan.cpp -L"$sdl/lib" -Wl,-rpath,"$sdl/lib" -lSDL3 -o build/probe/render
+          dylib="$(find -L "$(brew --prefix molten-vk)" -name 'libMoltenVK.dylib' -print -quit)"
+          test -f "$dylib"
+          SDL_VULKAN_LIBRARY="$dylib" build/probe/render build/probe/sprite.vert.spv build/probe/sprite.frag.spv
+      - name: Build the static SDL SDK
+        run: |
+          mkdir -p build
+          curl --fail --location --retry 3 https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz -o build/SDL3.tar.gz
+          echo 'f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f  build/SDL3.tar.gz' | shasum -a 256 -c -
+          tar -xzf build/SDL3.tar.gz -C build
+          cmake -S build/SDL3-3.4.20 -B build/sdl3 -G Ninja -DCMAKE_INSTALL_PREFIX="$PWD/build/sdl-sdk" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
+            -DSDL_STATIC=ON -DSDL_SHARED=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build build/sdl3 --parallel 4
+          cmake --install build/sdl3
+      - name: Build the FlowLang publish kit
+        run: |
+          cmake -S . -B build/kit -G Ninja -DFLOWLANG_RUNTIME_ONLY=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
+            -DCMAKE_PREFIX_PATH="$PWD/build/sdl-sdk" -DFLOWLANG_VULKAN_HEADERS="$(brew --prefix vulkan-headers)/include"
+          cmake --build build/kit --parallel 4
+          cmake --install build/kit --prefix build/kit
+      - name: Link and launch both packed Workshop bundles
+        run: |
+          dylib="$(find -L "$(brew --prefix molten-vk)" -name 'libMoltenVK.dylib' -print -quit)"
+          test -f "$dylib"
+          python3 verification/run-packed-workshop.py build/kit "$dylib"

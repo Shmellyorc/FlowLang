@@ -56,6 +56,11 @@ set(BUILD_SHARED_LIBS OFF)
 set(build_cord OFF)
 set(enable_docs OFF)
 set(install_headers OFF)
+if(APPLE)
+    # Darwin registers writable sections from loaded frameworks as GC roots.
+    # The graphics and audio frameworks can exceed the default root table.
+    set(enable_large_config ON)
+endif()
 FetchContent_Declare(bdwgc
     URL "https://github.com/bdwgc/bdwgc/releases/download/v8.2.12/gc-8.2.12.tar.gz"
     URL_HASH SHA256=42e5194ad06ab6ffb806c83eb99c03462b495d979cda782f3c72c08af833cd4e
@@ -73,17 +78,86 @@ if(MSVC)
     target_include_directories(gc PRIVATE "${libatomic_ops_SOURCE_DIR}/src")
 endif()
 
-add_library(flow_runtime runtime/runtime.c runtime/collection.c runtime/standard.c runtime/console.c
-    runtime/vendor/yyjson/yyjson.c)
-target_compile_definitions(flow_runtime PRIVATE YYJSON_READER_DEPTH_LIMIT=256 YYJSON_WRITER_DEPTH_LIMIT=256)
+FetchContent_Declare(flow_zstd
+    URL "https://codeload.github.com/facebook/zstd/tar.gz/refs/tags/v1.5.7"
+    URL_HASH SHA256=37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3
+    SOURCE_SUBDIR no-cmake
+)
+FetchContent_Declare(flow_monocypher
+    URL "https://codeload.github.com/LoupVaillant/Monocypher/tar.gz/refs/tags/4.0.2"
+    URL_HASH SHA256=bc1ca30b1b2654e4e7daf2492c0d204200e55137f23fda6b7142fd7d523bd6b4
+    SOURCE_SUBDIR no-cmake
+)
+FetchContent_Declare(flow_utf8proc
+    URL "https://codeload.github.com/JuliaStrings/utf8proc/tar.gz/refs/tags/v2.11.0"
+    URL_HASH SHA256=c24379b5fa0a429a1f9a3fc23b44a75f2b141a34c09146a529a55d20a5808070
+    SOURCE_SUBDIR no-cmake
+)
+FetchContent_MakeAvailable(flow_zstd flow_monocypher flow_utf8proc)
+file(GLOB pack_zstd_sources
+    "${flow_zstd_SOURCE_DIR}/lib/common/*.c"
+    "${flow_zstd_SOURCE_DIR}/lib/compress/*.c"
+    "${flow_zstd_SOURCE_DIR}/lib/decompress/*.c")
+add_library(flow_pack_codecs OBJECT ${pack_zstd_sources} "${flow_monocypher_SOURCE_DIR}/src/monocypher.c")
+target_compile_definitions(flow_pack_codecs PRIVATE ZSTD_DISABLE_ASM)
+target_include_directories(flow_pack_codecs PUBLIC "${flow_zstd_SOURCE_DIR}/lib" "${flow_monocypher_SOURCE_DIR}/src")
+
+add_library(flow_runtime runtime/runtime.c runtime/collection.c runtime/standard.c runtime/console.c runtime/events.c
+    runtime/vendor/yyjson/yyjson.c runtime/assetpack.c "${flow_utf8proc_SOURCE_DIR}/utf8proc.c")
+target_compile_definitions(flow_runtime PRIVATE YYJSON_READER_DEPTH_LIMIT=256 YYJSON_WRITER_DEPTH_LIMIT=256 UTF8PROC_STATIC)
+target_include_directories(flow_runtime PRIVATE "${flow_utf8proc_SOURCE_DIR}")
 if(WIN32)
     target_compile_definitions(flow_runtime PRIVATE GC_NOT_DLL)
 elseif(UNIX)
     target_link_libraries(flow_runtime PRIVATE m)
 endif()
-target_link_libraries(flow_runtime PRIVATE bdwgc::gc)
+target_link_libraries(flow_runtime PRIVATE bdwgc::gc flow_pack_codecs)
 
 install(TARGETS flow_runtime gc ARCHIVE DESTINATION "${kit_destination}")
+
+# The game kit uses a static SDL3 SDK.
+# The Studio target itself has no SDL dependency.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
+    find_package(SDL3 3.4 CONFIG QUIET COMPONENTS SDL3-static)
+    if(TARGET SDL3::SDL3-static)
+        if(FLOWLANG_RUNTIME_ONLY)
+            enable_language(CXX)
+        endif()
+        add_library(flow_game STATIC runtime/render/renderer.cpp runtime/render/sdlwindow.cpp
+            runtime/render/opengl.cpp runtime/render/game.cpp)
+        target_include_directories(flow_game PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+        target_link_libraries(flow_game PRIVATE SDL3::SDL3-static)
+        find_path(FLOWLANG_VULKAN_HEADERS vulkan/vulkan.hpp HINTS "$ENV{VULKAN_SDK}/include")
+        find_program(FLOWLANG_GLSLC glslc HINTS "$ENV{VULKAN_SDK}/bin")
+        if(FLOWLANG_VULKAN_HEADERS AND FLOWLANG_GLSLC)
+            set(shader_dir "${CMAKE_CURRENT_SOURCE_DIR}/runtime/render/shaders")
+            foreach(stage IN ITEMS vert frag)
+                if(stage STREQUAL "vert")
+                    set(shader_symbol flowSpriteVertex)
+                else()
+                    set(shader_symbol flowSpriteFragment)
+                endif()
+                set(shader_header "${CMAKE_CURRENT_BINARY_DIR}/shaders/sprite_${stage}.h")
+                set(shader_binary "${shader_header}.spv")
+                add_custom_command(OUTPUT "${shader_header}"
+                    BYPRODUCTS "${shader_binary}"
+                    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
+                    COMMAND "${FLOWLANG_GLSLC}" --target-env=vulkan1.1 "${shader_dir}/sprite.${stage}" -o "${shader_binary}"
+                    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${shader_binary}" "-DOUTPUT=${shader_header}"
+                        "-DSYMBOL=${shader_symbol}" -P "${shader_dir}/embed.cmake"
+                    DEPENDS "${shader_dir}/sprite.${stage}" "${shader_dir}/embed.cmake"
+                    VERBATIM)
+                target_sources(flow_game PRIVATE "${shader_header}")
+            endforeach()
+            target_sources(flow_game PRIVATE runtime/render/vulkan.cpp)
+            target_include_directories(flow_game PRIVATE "${FLOWLANG_VULKAN_HEADERS}" "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+            target_compile_definitions(flow_game PRIVATE FLOWLANG_HAS_VULKAN)
+        endif()
+        install(TARGETS flow_game ARCHIVE DESTINATION "${kit_destination}")
+        install(FILES "$<TARGET_FILE:SDL3::SDL3-static>" DESTINATION "${kit_destination}" RENAME libflow_sdl3.a)
+    endif()
+endif()
+
 if(FLOWLANG_RUNTIME_ONLY)
     return()
 endif()
@@ -103,10 +177,10 @@ find_program(FLOWLANG_CLANG NAMES clang clang.exe PATHS "${LLVM_TOOLS_BINARY_DIR
 add_library(flow_document document/document.cpp)
 target_include_directories(flow_document PUBLIC "${PROJECT_SOURCE_DIR}")
 
-add_library(flow_storage document/storage.cpp)
-target_link_libraries(flow_storage PUBLIC flow_document Qt6::Core)
+add_library(flow_storage document/storage.cpp document/data.cpp document/uilayout.cpp)
+target_link_libraries(flow_storage PUBLIC flow_document Qt6::Core PRIVATE Qt6::Gui)
 
-add_library(flow_compiler compiler/analysis.cpp compiler/expression.cpp compiler/lower.cpp compiler/native.cpp compiler/target.cpp)
+add_library(flow_compiler compiler/analysis.cpp compiler/expression.cpp compiler/lower.cpp compiler/native.cpp compiler/refactor.cpp compiler/target.cpp)
 target_link_libraries(flow_compiler PUBLIC flow_document)
 target_compile_definitions(flow_compiler PRIVATE FLOWLANG_HOST_TARGET="${flowlang_target}")
 foreach(required_target IN ITEMS X86 AArch64)
@@ -132,11 +206,18 @@ else()
 endif()
 
 find_package(Threads REQUIRED)
-add_executable(flowlang-runner execution/runner.cpp execution/debugger.cpp)
-target_link_libraries(flowlang-runner PRIVATE flow_storage flow_compiler flow_runtime Threads::Threads)
+add_library(flow_debug_expressions execution/debugexpression.cpp)
+target_link_libraries(flow_debug_expressions PUBLIC Qt6::Core PRIVATE flow_compiler)
+add_executable(flowlang-runner execution/runner.cpp execution/debugger.cpp execution/jitcache.cpp)
+target_link_libraries(flowlang-runner PRIVATE flow_storage flow_compiler flow_runtime flow_debug_expressions Threads::Threads)
+if(TARGET flow_game)
+    target_link_libraries(flowlang-runner PRIVATE flow_game)
+    target_compile_definitions(flowlang-runner PRIVATE FLOWLANG_HAS_GAME_RUNTIME)
+endif()
 
-add_library(flow_publish execution/publish.cpp)
-target_link_libraries(flow_publish PUBLIC flow_storage flow_compiler)
+add_library(flow_publish execution/publish.cpp execution/bindings.cpp execution/assetpack.cpp)
+target_link_libraries(flow_publish PUBLIC flow_storage flow_compiler PRIVATE flow_runtime)
+target_include_directories(flow_publish PRIVATE "${flow_zstd_SOURCE_DIR}/lib" "${flow_monocypher_SOURCE_DIR}/src")
 target_compile_definitions(flow_publish PRIVATE
     FLOWLANG_PUBLISH_KITS_DIR="${FLOWLANG_PUBLISH_KITS_DIR}"
     FLOWLANG_CLANG_PATH="${FLOWLANG_CLANG}"
@@ -145,15 +226,23 @@ target_compile_definitions(flow_publish PRIVATE
     FLOWLANG_GC_ARCHIVE="$<TARGET_FILE:gc>"
 )
 add_dependencies(flow_publish flow_runtime)
+if(TARGET flow_game)
+    target_compile_definitions(flow_publish PRIVATE FLOWLANG_GAME_ARCHIVE="$<TARGET_FILE:flow_game>"
+        FLOWLANG_SDL_ARCHIVE="$<TARGET_FILE:SDL3::SDL3-static>")
+    add_dependencies(flow_publish flow_game)
+endif()
 
 add_executable(flowlang execution/cli.cpp)
 target_link_libraries(flowlang PRIVATE flow_publish)
+add_dependencies(flowlang flowlang-runner)
 
-add_library(flow_studio studio/window.cpp studio/sheet.cpp studio/theme.cpp studio/icons.cpp studio/catalog.cpp studio/expressionedit.cpp studio/inlineexpression.cpp studio/debugger.cpp)
+qt_add_resources(studio_resources studio/studio_ui.qrc)
+add_library(flow_studio ${studio_resources} studio/localization.cpp studio/dialog.cpp studio/window.cpp studio/workspace.cpp studio/projectfiles.cpp studio/assetbrowser.cpp studio/releases.cpp studio/sceneinspector.cpp studio/welcome.cpp studio/projectediting.cpp studio/projecttests.cpp studio/buildprofiles.cpp studio/sheet.cpp studio/theme.cpp studio/icons.cpp studio/catalog.cpp studio/expressionedit.cpp studio/inlineexpression.cpp studio/debugger.cpp studio/breakpoints.cpp studio/profiler.cpp studio/dataeditor.cpp studio/visualdata.cpp studio/pixelart.cpp studio/uidesigner.cpp)
 set_target_properties(flow_studio PROPERTIES AUTOMOC ON)
-target_link_libraries(flow_studio PUBLIC Qt6::Widgets flow_document PRIVATE flow_publish)
+target_link_libraries(flow_studio PUBLIC Qt6::Widgets flow_document PRIVATE flow_publish flow_debug_expressions)
 target_compile_definitions(flow_studio PRIVATE
     FLOWLANG_VERSION="${PROJECT_VERSION}"
+    FLOWLANG_EXAMPLES_PATH="${PROJECT_SOURCE_DIR}/examples"
     FLOWLANG_CLANG_PATH="${FLOWLANG_CLANG}"
     FLOWLANG_RUNNER_PATH="$<TARGET_FILE:flowlang-runner>"
     FLOWLANG_RUNTIME_ARCHIVE="$<TARGET_FILE:flow_runtime>"
@@ -233,6 +322,9 @@ if(FLOWLANG_PORTABLE_STUDIO)
     endif()
     install(FILES docs/studio-distribution.md DESTINATION . RENAME Readme.md)
     install(FILES runtime/vendor/yyjson/LICENSE DESTINATION licenses RENAME yyjson.txt)
+    install(FILES "${flow_zstd_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME zstd.txt)
+    install(FILES "${flow_monocypher_SOURCE_DIR}/LICENCE.md" DESTINATION licenses RENAME monocypher.md)
+    install(FILES "${flow_utf8proc_SOURCE_DIR}/LICENSE.md" DESTINATION licenses RENAME utf8proc.md)
     install(FILES "${bdwgc_SOURCE_DIR}/README.md" DESTINATION licenses RENAME bdwgc.md)
 endif()
 
