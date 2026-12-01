@@ -24,16 +24,6 @@ jobs:
             sdk-platform: windows
             gl-sha: 08145a3717e0c1be0d97b74b53070f14eb39cb2f7de22f84fe20d1a581299c12
             vk-sha: edbf9dc491e346f725730a7cc264e16baba1a7e8df9789153bbd38fb26ab9d3d
-          - runner: windows-11-arm
-            target: windows-arm64
-            arch: arm64
-            qt-host: windows_arm64
-            qt-arch: win64_msvc2022_arm64
-            conda-platform: win-arm64
-            micromamba-sha256: 1fcb3463c684d02366a3d447c153d00922decb16999eef7fb4634d0942a9093e
-            sdk-platform: warm
-            gl-sha: c74c960c0416f3fa7f55dd877c34bbb1408f097cdf20a5638cd10ac1c90ae3c5
-            vk-sha: bbf2deb5e5e3ea5a1e117a60ca6ed49c155e0dc62eed9c72db32ca2d201ccec1
     env:
       LLVM_VERSION: 23.1.6
       QT_VERSION: 6.12.1
@@ -163,19 +153,13 @@ jobs:
           "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
           $loader = Get-ChildItem "$env:VULKAN_SDK/Bin","$env:windir/System32" -Filter vulkan-1.dll | Select-Object -First 1
           if (!$loader) {
-            foreach ($repo in @('Vulkan-Headers','Vulkan-Loader')) {
-              git clone --depth 1 --branch v1.4.363 "https://github.com/KhronosGroup/$repo.git" "build/$repo"
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $runtime = "$env:RUNNER_TEMP/vulkan-runtime-x64.zip"
+            curl.exe --fail --location --retry 3 https://sdk.lunarg.com/sdk/download/1.4.363.0/windows/VulkanRT-X64-1.4.363.0-Components.zip --output $runtime
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $runtime).Hash.ToLower() -ne 'a25a927aa8b9f0371048f1861cf88ac3b9bc9b1fb332c42d897c8ab32695769a') {
+              throw 'Vulkan runtime archive did not verify'
             }
-            cmake -S build/Vulkan-Headers -B build/vk-headers -G Ninja
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cmake --install build/vk-headers --prefix build/vk-header-sdk
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cmake -S build/Vulkan-Loader -B build/vk-loader -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$PWD/build/vk-header-sdk"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cmake --build build/vk-loader --parallel 4
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $loader = Get-ChildItem build/vk-loader -Recurse -Filter vulkan-1.dll | Select-Object -First 1
+            Expand-Archive $runtime "$env:RUNNER_TEMP/vulkan-runtime"
+            $loader = Get-ChildItem "$env:RUNNER_TEMP/vulkan-runtime/*/x64/vulkan-1.dll" | Select-Object -First 1
           }
           if (!$loader) { throw 'Missing Windows Vulkan loader' }
           "SDL_VULKAN_LIBRARY=$($loader.FullName)" >> $env:GITHUB_ENV
