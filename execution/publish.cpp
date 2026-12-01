@@ -458,6 +458,8 @@ std::expected<StagedPublish, QString> prepare(const Program& program, const Publ
         return std::unexpected(secondary.error());
     auto lipo = QStandardPaths::findExecutable("llvm-lipo", {QFileInfo(primary->driver).absolutePath()});
     if (lipo.isEmpty())
+        lipo = QStandardPaths::findExecutable("llvm-lipo");
+    if (lipo.isEmpty())
         lipo = QStandardPaths::findExecutable("lipo");
     if (lipo.isEmpty())
         return std::unexpected(error("Universal publishing requires llvm-lipo or Apple's lipo tool."));
@@ -467,7 +469,7 @@ std::expected<StagedPublish, QString> prepare(const Program& program, const Publ
     }
     if (!primary->moltenVkLibrary.isEmpty()) {
         QProcess architectures;
-        architectures.start(lipo, {"-archs", primary->moltenVkLibrary});
+        architectures.start(lipo, {primary->moltenVkLibrary, "-archs"});
         if (!architectures.waitForFinished(5000) || architectures.exitCode() != 0)
             return std::unexpected(error("Could not read the MoltenVK library's architectures."));
         const auto slices = architectures.readAllStandardOutput().simplified().split(' ');

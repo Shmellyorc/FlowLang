@@ -76,14 +76,17 @@ def check(args, backend):
 
 
 backend_names = {"opengl": "OpenGL", "vulkan": "Vulkan"}
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("workshop", type=lambda value: Path(value).resolve())
-parser.add_argument("output", type=lambda value: Path(value).resolve())
-parser.add_argument("--target", required=True)
-command = parser.add_mutually_exclusive_group(required=True)
-command.add_argument("--studio", type=lambda value: Path(value).resolve())
-command.add_argument("--publisher", type=lambda value: Path(value).resolve())
-parser.add_argument("--backend", choices=backend_names)
-args = parser.parse_args()
-for backend in [args.backend] if args.backend else backend_names:
-    check(args, backend)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("workshop", type=lambda value: Path(value).resolve())
+    parser.add_argument("output", type=lambda value: Path(value).resolve())
+    parser.add_argument("--target", required=True)
+    command = parser.add_mutually_exclusive_group(required=True)
+    command.add_argument("--studio", type=lambda value: Path(value).resolve())
+    command.add_argument("--publisher", type=lambda value: Path(value).resolve())
+    parser.add_argument("--backend", choices=backend_names)
+    args = parser.parse_args()
+    for backend in [args.backend] if args.backend else backend_names:
+        check(args, backend)

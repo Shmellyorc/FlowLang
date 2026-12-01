@@ -1,8 +1,8 @@
 #pragma once
 
-#include "document/document.h"
-#include "studio/icons.h"
+#include "compiler/analysis.h"
 #include "document/standard.h"
+#include "studio/icons.h"
 
 #include <QString>
 
@@ -10,8 +10,6 @@
 
 class QComboBox;
 class QWidget;
-
-namespace flow { struct ResolvedCall; }
 
 namespace flow::studio {
 
