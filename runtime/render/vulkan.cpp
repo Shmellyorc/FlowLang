@@ -438,8 +438,9 @@ public:
             return vkError("Could not acquire the Vulkan swapchain image", acquired);
         }
         const auto image = swapImages_[index];
+        // The layout transition must wait at the same stage as image acquire.
         barrier(command_, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
-            VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
         VkClearColorValue bars{};
         std::ranges::copy(letterbox, bars.float32);
         constexpr VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
