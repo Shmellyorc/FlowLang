@@ -25,7 +25,8 @@ public:
         QColor ink = QApplication::palette().color(
             mode == QIcon::Selected ? QPalette::HighlightedText : QPalette::WindowText);
         if (glyph_ == Icon::Run)
-            ink = QColor("#13c863");
+            ink = QApplication::palette().color(QPalette::Button).lightness() < 128
+                ? QColor("#13c863") : QColor("#08743d");
         paintIcon(*painter, rect, glyph_, ink);
         painter->restore();
     }
@@ -33,6 +34,8 @@ public:
     QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override
     {
         QPixmap result(size);
+        if (result.isNull())
+            return result;
         result.fill(Qt::transparent);
         QPainter painter(&result);
         paint(&painter, QRect(QPoint(), size), mode, state);
@@ -64,6 +67,20 @@ void paintIcon(QPainter& painter, const QRectF& bounds, Icon glyph, const QColor
     };
 
     switch (glyph) {
+    case Icon::Function:
+        line({{13, 3}, {8, 3}, {7, 5}, {5, 18}, {3, 21}});
+        line({{4, 9}, {11, 9}});
+        line({{13, 12}, {21, 20}});
+        line({{21, 12}, {13, 20}});
+        break;
+    case Icon::Convert:
+        line({{3, 8}, {21, 8}, {17, 4}});
+        line({{21, 16}, {3, 16}, {7, 20}});
+        break;
+    case Icon::Json:
+        line({{9, 3}, {6, 3}, {6, 9}, {3, 12}, {6, 15}, {6, 21}, {9, 21}});
+        line({{15, 3}, {18, 3}, {18, 9}, {21, 12}, {18, 15}, {18, 21}, {15, 21}});
+        break;
     case Icon::Brand:
         painter.setPen(Qt::NoPen);
         painter.setBrush(QColor("#802cf0"));
@@ -104,6 +121,11 @@ void paintIcon(QPainter& painter, const QRectF& bounds, Icon glyph, const QColor
         painter.setBrush(ink);
         line({{7, 3.5}, {21, 12}, {7, 20.5}, {7, 3.5}});
         painter.drawPolygon(QPolygonF{{7, 3.5}, {21, 12}, {7, 20.5}});
+        break;
+    case Icon::Pause:
+        painter.setBrush(ink);
+        painter.drawRoundedRect(QRectF(6, 4, 4, 16), 0.8, 0.8);
+        painter.drawRoundedRect(QRectF(14, 4, 4, 16), 0.8, 0.8);
         break;
     case Icon::Stop:
         painter.setBrush(ink);
@@ -203,8 +225,114 @@ void paintIcon(QPainter& painter, const QRectF& bounds, Icon glyph, const QColor
         line({{8, 17}, {5, 19}, {4, 21}});
         line({{16, 17}, {19, 19}, {20, 21}});
         break;
+    case Icon::ChevronDown:
+    case Icon::ChevronUp:
+    case Icon::ChevronLeft:
     case Icon::Chevron:
+        if (glyph != Icon::Chevron) {
+            painter.translate(12, 12);
+            painter.rotate(glyph == Icon::ChevronDown ? 90 : glyph == Icon::ChevronUp ? -90 : 180);
+            painter.translate(-12, -12);
+        }
         line({{9, 5}, {15, 12}, {9, 19}});
+        break;
+    case Icon::Info:
+        painter.drawEllipse(QRectF(3, 3, 18, 18));
+        line({{12, 11}, {12, 17}});
+        painter.drawPoint(QPointF(12, 7.5));
+        break;
+    case Icon::Help: {
+        painter.drawEllipse(QRectF(3, 3, 18, 18));
+        QPainterPath question(QPointF(9, 9));
+        question.cubicTo(9, 5.5, 16.5, 6, 15, 10);
+        question.cubicTo(14, 12, 12, 11, 12, 14);
+        painter.drawPath(question);
+        painter.drawPoint(QPointF(12, 17));
+        break;
+    }
+    case Icon::Pencil:
+        line({{4, 20}, {5, 14}, {16, 3}, {21, 8}, {10, 19}, {4, 20}});
+        line({{14, 5}, {19, 10}});
+        break;
+    case Icon::Eraser:
+        line({{3, 13}, {12, 4}, {21, 13}, {14, 20}, {10, 20}, {3, 13}});
+        line({{8, 8}, {17, 17}});
+        break;
+    case Icon::Dropper:
+        line({{4, 20}, {6, 14}, {15, 5}, {19, 9}, {10, 18}, {4, 20}});
+        line({{13, 3}, {21, 11}});
+        break;
+    case Icon::Hand:
+        line({{7, 13}, {7, 6}, {10, 6}, {10, 12}, {10, 3}, {13, 3}, {13, 12},
+            {13, 5}, {16, 5}, {16, 12}, {16, 7}, {19, 7}, {19, 16}, {16, 21}, {10, 21}, {5, 15}, {7, 13}});
+        break;
+    case Icon::Eye:
+    case Icon::EyeOff: {
+        QPainterPath path(QPointF(2, 12));
+        path.quadTo(12, 0, 22, 12);
+        path.quadTo(12, 24, 2, 12);
+        painter.drawPath(path);
+        painter.drawEllipse(QRectF(9, 9, 6, 6));
+        if (glyph == Icon::EyeOff)
+            line({{4, 4}, {20, 20}});
+        break;
+    }
+    case Icon::Grid:
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(ink);
+        for (int y : {4, 10, 16})
+            for (int x : {4, 10, 16})
+                painter.drawRoundedRect(QRectF(x, y, 4, 4), 0.6, 0.6);
+        break;
+    case Icon::Select:
+        line({{4, 9}, {4, 4}, {9, 4}});
+        line({{15, 4}, {20, 4}, {20, 9}});
+        line({{20, 15}, {20, 20}, {15, 20}});
+        line({{9, 20}, {4, 20}, {4, 15}});
+        break;
+    case Icon::Rectangle:
+        painter.drawRect(QRectF(4, 6, 16, 12));
+        break;
+    case Icon::Ellipse:
+        painter.drawEllipse(QRectF(4, 6, 16, 12));
+        break;
+    case Icon::Line:
+        line({{4, 20}, {20, 4}});
+        break;
+    case Icon::Fill:
+        line({{3, 13}, {10, 6}, {17, 13}, {10, 20}, {3, 13}, {17, 13}});
+        line({{7, 3}, {10, 6}});
+        painter.drawPoint(QPointF(20, 17));
+        break;
+    case Icon::Move:
+        line({{12, 3}, {12, 21}});
+        line({{3, 12}, {21, 12}});
+        line({{9, 6}, {12, 3}, {15, 6}});
+        line({{9, 18}, {12, 21}, {15, 18}});
+        line({{6, 9}, {3, 12}, {6, 15}});
+        line({{18, 9}, {21, 12}, {18, 15}});
+        break;
+    case Icon::Previous:
+    case Icon::Next:
+        if (glyph == Icon::Previous) {
+            painter.translate(24, 0);
+            painter.scale(-1, 1);
+        }
+        line({{6, 5}, {16, 12}, {6, 19}, {6, 5}});
+        line({{19, 5}, {19, 19}});
+        break;
+    case Icon::Fit:
+        line({{4, 9}, {4, 4}, {9, 4}});
+        line({{15, 4}, {20, 4}, {20, 9}});
+        line({{20, 15}, {20, 20}, {15, 20}});
+        line({{9, 20}, {4, 20}, {4, 15}});
+        painter.drawRect(QRectF(9, 9, 6, 6));
+        break;
+    case Icon::Minimize:
+        line({{5, 17}, {19, 17}});
+        break;
+    case Icon::Maximize:
+        painter.drawRoundedRect(QRectF(5, 5, 14, 14), 1, 1);
         break;
     }
     painter.restore();

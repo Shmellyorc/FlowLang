@@ -1,0 +1,401 @@
+{
+  "format": "flowlang.func",
+  "version": 3,
+  "id": "opengl-room_paint.func",
+  "blocks": [
+    {
+      "id": "gl-block-57",
+      "kind": "comment",
+      "text": "Draw Workshop’s atlas using the coordinates compiled from its data tables."
+    },
+    {
+      "id": "PaintFrame",
+      "kind": "routine",
+      "name": "PaintFrame",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "texture",
+          "type": "i64"
+        },
+        {
+          "name": "frame",
+          "type": "WorkshopVisuals.AtlasFrame"
+        },
+        {
+          "name": "x",
+          "type": "f64"
+        },
+        {
+          "name": "y",
+          "type": "f64"
+        },
+        {
+          "name": "width",
+          "type": "f64"
+        },
+        {
+          "name": "height",
+          "type": "f64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "gl-block-58",
+          "kind": "invoke",
+          "target": "Draw2D.Sprite",
+          "arguments": [
+            "texture",
+            "f64(frame.x)",
+            "f64(frame.y)",
+            "f64(frame.width)",
+            "f64(frame.height)",
+            "x",
+            "y",
+            "width",
+            "height"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PaintCourtyard",
+      "kind": "routine",
+      "name": "PaintCourtyard",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "texture",
+          "type": "i64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "gl-block-27",
+          "kind": "local",
+          "name": "width",
+          "type": "f64",
+          "initializer": "f64(WorkshopVisuals.TileWidthCourtyard())"
+        },
+        {
+          "id": "gl-block-28",
+          "kind": "local",
+          "name": "height",
+          "type": "f64",
+          "initializer": "f64(WorkshopVisuals.TileHeightCourtyard())"
+        },
+        {
+          "id": "gl-block-36",
+          "kind": "for",
+          "start": "0",
+          "end": "WorkshopVisuals.LayerCountCourtyard() - 1",
+          "step": "1",
+          "index": "layerIndex",
+          "actions": [
+            {
+              "id": "gl-block-29",
+              "kind": "local",
+              "name": "layer",
+              "type": "string",
+              "initializer": "WorkshopVisuals.LayerNameCourtyard(layerIndex)"
+            },
+            {
+              "id": "gl-block-35",
+              "kind": "for",
+              "start": "0",
+              "end": "WorkshopVisuals.LayerCourtyardCount(layer) - 1",
+              "step": "1",
+              "index": "tileIndex",
+              "actions": [
+                {
+                  "id": "gl-block-30",
+                  "kind": "local",
+                  "name": "tile",
+                  "type": "WorkshopVisuals.CourtyardTile",
+                  "initializer": "WorkshopVisuals.LayerCourtyardAt(layer, tileIndex).Value"
+                },
+                {
+                  "id": "gl-block-31",
+                  "kind": "local",
+                  "name": "sprite",
+                  "type": "WorkshopVisuals.AtlasFrame",
+                  "initializer": "WorkshopVisuals.ResolveFrames(tile.tile).Value"
+                },
+                {
+                  "id": "gl-block-32",
+                  "kind": "local",
+                  "name": "x",
+                  "type": "f64",
+                  "initializer": "176.0 + WorkshopVisuals.WorldXCourtyard(f64(tile.x), f64(tile.y)) - width / 2.0"
+                },
+                {
+                  "id": "gl-block-33",
+                  "kind": "local",
+                  "name": "y",
+                  "type": "f64",
+                  "initializer": "148.0 + WorkshopVisuals.WorldYCourtyard(f64(tile.x), f64(tile.y)) - height / 2.0"
+                },
+                {
+                  "id": "gl-block-34",
+                  "kind": "invoke",
+                  "target": "PaintFrame",
+                  "arguments": [
+                    "texture",
+                    "sprite",
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PaintWalkway",
+      "kind": "routine",
+      "name": "PaintWalkway",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "texture",
+          "type": "i64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "gl-block-37",
+          "kind": "local",
+          "name": "width",
+          "type": "f64",
+          "initializer": "f64(WorkshopVisuals.TileWidthWalkway())"
+        },
+        {
+          "id": "gl-block-38",
+          "kind": "local",
+          "name": "height",
+          "type": "f64",
+          "initializer": "f64(WorkshopVisuals.TileHeightWalkway())"
+        },
+        {
+          "id": "gl-block-46",
+          "kind": "for",
+          "start": "0",
+          "end": "WorkshopVisuals.LayerCountWalkway() - 1",
+          "step": "1",
+          "index": "layerIndex",
+          "actions": [
+            {
+              "id": "gl-block-39",
+              "kind": "local",
+              "name": "layer",
+              "type": "string",
+              "initializer": "WorkshopVisuals.LayerNameWalkway(layerIndex)"
+            },
+            {
+              "id": "gl-block-45",
+              "kind": "for",
+              "start": "0",
+              "end": "WorkshopVisuals.LayerWalkwayCount(layer) - 1",
+              "step": "1",
+              "index": "tileIndex",
+              "actions": [
+                {
+                  "id": "gl-block-40",
+                  "kind": "local",
+                  "name": "tile",
+                  "type": "WorkshopVisuals.WalkwayTile",
+                  "initializer": "WorkshopVisuals.LayerWalkwayAt(layer, tileIndex).Value"
+                },
+                {
+                  "id": "gl-block-41",
+                  "kind": "local",
+                  "name": "sprite",
+                  "type": "WorkshopVisuals.AtlasFrame",
+                  "initializer": "WorkshopVisuals.ResolveFrames(tile.tile).Value"
+                },
+                {
+                  "id": "gl-block-42",
+                  "kind": "local",
+                  "name": "x",
+                  "type": "f64",
+                  "initializer": "387.0 + WorkshopVisuals.WorldXWalkway(f64(tile.x), f64(tile.y)) - width / 2.0"
+                },
+                {
+                  "id": "gl-block-43",
+                  "kind": "local",
+                  "name": "y",
+                  "type": "f64",
+                  "initializer": "221.0 + WorkshopVisuals.WorldYWalkway(f64(tile.x), f64(tile.y)) - height / 2.0"
+                },
+                {
+                  "id": "gl-block-44",
+                  "kind": "invoke",
+                  "target": "PaintFrame",
+                  "arguments": [
+                    "texture",
+                    "sprite",
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PaintStorageFloor",
+      "kind": "routine",
+      "name": "PaintStorageFloor",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "texture",
+          "type": "i64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "gl-block-47",
+          "kind": "local",
+          "name": "width",
+          "type": "f64",
+          "initializer": "f64(WorkshopVisuals.TileWidthStorageFloor())"
+        },
+        {
+          "id": "gl-block-48",
+          "kind": "local",
+          "name": "height",
+          "type": "f64",
+          "initializer": "f64(WorkshopVisuals.TileHeightStorageFloor())"
+        },
+        {
+          "id": "gl-block-56",
+          "kind": "for",
+          "start": "0",
+          "end": "WorkshopVisuals.LayerCountStorageFloor() - 1",
+          "step": "1",
+          "index": "layerIndex",
+          "actions": [
+            {
+              "id": "gl-block-49",
+              "kind": "local",
+              "name": "layer",
+              "type": "string",
+              "initializer": "WorkshopVisuals.LayerNameStorageFloor(layerIndex)"
+            },
+            {
+              "id": "gl-block-55",
+              "kind": "for",
+              "start": "0",
+              "end": "WorkshopVisuals.LayerStorageFloorCount(layer) - 1",
+              "step": "1",
+              "index": "tileIndex",
+              "actions": [
+                {
+                  "id": "gl-block-50",
+                  "kind": "local",
+                  "name": "tile",
+                  "type": "WorkshopVisuals.StorageTile",
+                  "initializer": "WorkshopVisuals.LayerStorageFloorAt(layer, tileIndex).Value"
+                },
+                {
+                  "id": "gl-block-51",
+                  "kind": "local",
+                  "name": "sprite",
+                  "type": "WorkshopVisuals.AtlasFrame",
+                  "initializer": "WorkshopVisuals.ResolveFrames(tile.tile).Value"
+                },
+                {
+                  "id": "gl-block-52",
+                  "kind": "local",
+                  "name": "x",
+                  "type": "f64",
+                  "initializer": "80.0 + WorkshopVisuals.WorldXStorageFloor(f64(tile.x), f64(tile.y)) - width / 2.0"
+                },
+                {
+                  "id": "gl-block-53",
+                  "kind": "local",
+                  "name": "y",
+                  "type": "f64",
+                  "initializer": "112.0 + WorkshopVisuals.WorldYStorageFloor(f64(tile.x), f64(tile.y)) - height / 2.0"
+                },
+                {
+                  "id": "gl-block-54",
+                  "kind": "invoke",
+                  "target": "PaintFrame",
+                  "arguments": [
+                    "texture",
+                    "sprite",
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PaintPlayer",
+      "kind": "routine",
+      "name": "PaintPlayer",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "texture",
+          "type": "i64"
+        },
+        {
+          "name": "point",
+          "type": "RoomPoint"
+        },
+        {
+          "name": "facing",
+          "type": "string"
+        },
+        {
+          "name": "size",
+          "type": "f64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "gl-block-59",
+          "kind": "local",
+          "name": "frame",
+          "type": "WorkshopVisuals.AtlasFrame",
+          "initializer": "WorkshopVisuals.FindFrames(Text.Concat(facing, \"-0\")).Value"
+        },
+        {
+          "id": "gl-block-60",
+          "kind": "invoke",
+          "target": "PaintFrame",
+          "arguments": [
+            "texture",
+            "frame",
+            "point.x - size / 2.0",
+            "point.y - size + 8.0",
+            "size",
+            "size"
+          ]
+        }
+      ]
+    }
+  ]
+}

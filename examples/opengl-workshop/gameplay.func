@@ -1,0 +1,180 @@
+{
+  "format": "flowlang.func",
+  "version": 3,
+  "id": "opengl-gameplay.func",
+  "blocks": [
+    {
+      "id": "gl-block-14",
+      "kind": "comment",
+      "text": "Movement and trigger checks can run without a game window."
+    },
+    {
+      "id": "BindingKey",
+      "kind": "routine",
+      "name": "BindingKey",
+      "owner": "",
+      "result": "string",
+      "parameters": [
+        {
+          "name": "binding",
+          "type": "string"
+        }
+      ],
+      "actions": [
+        {
+          "id": "gl-block-15",
+          "kind": "local",
+          "name": "row",
+          "type": "Optional<WorkshopGameplay.InputBinding>",
+          "initializer": "WorkshopGameplay.FindInputBindings(binding)"
+        },
+        {
+          "id": "gl-block-17",
+          "kind": "if",
+          "test": "row.HasValue",
+          "actions": [
+            {
+              "id": "gl-block-16",
+              "kind": "return",
+              "value": "row.Value.key"
+            }
+          ]
+        },
+        {
+          "id": "gl-block-18",
+          "kind": "return",
+          "value": "\"\""
+        }
+      ]
+    },
+    {
+      "id": "MovePlayer",
+      "kind": "routine",
+      "name": "MovePlayer",
+      "owner": "",
+      "result": "RoomPoint",
+      "parameters": [
+        {
+          "name": "room",
+          "type": "string"
+        },
+        {
+          "name": "point",
+          "type": "RoomPoint"
+        },
+        {
+          "name": "dx",
+          "type": "f64"
+        },
+        {
+          "name": "dy",
+          "type": "f64"
+        },
+        {
+          "name": "seconds",
+          "type": "f64"
+        },
+        {
+          "name": "definition",
+          "type": "WorkshopGameplay.ActorDefinition"
+        }
+      ],
+      "actions": [
+        {
+          "id": "gl-block-19",
+          "kind": "local",
+          "name": "step",
+          "type": "f64",
+          "initializer": "definition.speed * clamp(seconds, 0.0, 0.033) / Math.Max(1.0, Math.Sqrt(dx * dx + dy * dy))"
+        },
+        {
+          "id": "gl-block-20",
+          "kind": "return",
+          "value": "SlideRoom(room, point.x, point.y, dx * step, dy * step, definition.halfWidth, definition.halfHeight)"
+        }
+      ]
+    },
+    {
+      "id": "PressurePlate",
+      "kind": "routine",
+      "name": "PressurePlate",
+      "owner": "",
+      "result": "Actors.TriggerEvent",
+      "parameters": [
+        {
+          "name": "point",
+          "type": "RoomPoint"
+        },
+        {
+          "name": "definition",
+          "type": "WorkshopGameplay.ActorDefinition"
+        },
+        {
+          "name": "wasInside",
+          "type": "bool"
+        }
+      ],
+      "actions": [
+        {
+          "id": "gl-block-21",
+          "kind": "local",
+          "name": "marker",
+          "type": "WorkshopVisuals.RoomMarker",
+          "initializer": "WorkshopVisuals.FindMarkers(\"workshop-pressure-plate\").Value"
+        },
+        {
+          "id": "gl-block-22",
+          "kind": "local",
+          "name": "player",
+          "type": "Actors.Bounds",
+          "initializer": "Actors.Bounds(point.x, point.y, definition.halfWidth, definition.halfHeight)"
+        },
+        {
+          "id": "gl-block-23",
+          "kind": "return",
+          "value": "Actors.StepTrigger(\"player\", marker.id, wasInside, Actors.Overlaps(player, RoomMarkerBounds(\"Workshop\", marker)))"
+        }
+      ]
+    },
+    {
+      "id": "UnlockedDestination",
+      "kind": "routine",
+      "name": "UnlockedDestination",
+      "owner": "",
+      "result": "Optional<WorkshopVisuals.RoomMarker>",
+      "parameters": [
+        {
+          "name": "room",
+          "type": "string"
+        },
+        {
+          "name": "point",
+          "type": "RoomPoint"
+        },
+        {
+          "name": "unlocked",
+          "type": "bool"
+        }
+      ],
+      "actions": [
+        {
+          "id": "gl-block-25",
+          "kind": "if",
+          "test": "unlocked",
+          "actions": [
+            {
+              "id": "gl-block-24",
+              "kind": "return",
+              "value": "DoorDestination(room, point.x, point.y)"
+            }
+          ]
+        },
+        {
+          "id": "gl-block-26",
+          "kind": "return",
+          "value": "None()"
+        }
+      ]
+    }
+  ]
+}

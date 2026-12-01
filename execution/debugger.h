@@ -7,6 +7,6 @@
 namespace flow::execution {
 
 std::expected<int, std::string> interactive(const Program& program, const RuntimeSymbols& runtime,
-                                      const QJsonArray& breakpoints);
+    const QJsonArray& breakpoints, bool breakOnEntry = false, const JitObjectCache* cache = nullptr);
 
 } // namespace flow::execution

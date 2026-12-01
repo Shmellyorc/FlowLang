@@ -1,0 +1,628 @@
+{
+  "id": "workshop-room-logic",
+  "version": 3,
+  "format": "flowlang.func",
+  "blocks": [
+    {
+      "id": "cell-position",
+      "kind": "routine",
+      "name": "RoomCellPosition",
+      "result": "RoomPoint",
+      "owner": "",
+      "parameters": [
+        {
+          "name": "room",
+          "type": "string"
+        },
+        {
+          "name": "x",
+          "type": "f64"
+        },
+        {
+          "name": "y",
+          "type": "f64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "cell-storage",
+          "kind": "if",
+          "test": "room == \"StorageRoom\"",
+          "actions": [
+            {
+              "id": "cell-storage-result",
+              "kind": "return",
+              "value": "RoomPoint(80.0 + WorkshopVisuals.WorldXStorageFloor(x, y), 112.0 + WorkshopVisuals.WorldYStorageFloor(x, y))"
+            }
+          ]
+        },
+        {
+          "id": "cell-workshop",
+          "kind": "return",
+          "value": "RoomPoint(387.0 + WorkshopVisuals.WorldXWalkway(x, y), 221.0 + WorkshopVisuals.WorldYWalkway(x, y))"
+        }
+      ]
+    },
+    {
+      "id": "room-blockage",
+      "kind": "routine",
+      "name": "RoomBlocked",
+      "result": "bool",
+      "owner": "",
+      "parameters": [
+        {
+          "name": "room",
+          "type": "string"
+        },
+        {
+          "name": "left",
+          "type": "f64"
+        },
+        {
+          "name": "top",
+          "type": "f64"
+        },
+        {
+          "name": "right",
+          "type": "f64"
+        },
+        {
+          "name": "bottom",
+          "type": "f64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "block-storage",
+          "kind": "if",
+          "test": "room == \"StorageRoom\"",
+          "actions": [
+            {
+              "id": "block-storage-result",
+              "kind": "return",
+              "value": "WorkshopVisuals.BlockedStorageFloor(left - 80.0, top - 112.0, right - 80.0, bottom - 112.0)"
+            }
+          ]
+        },
+        {
+          "id": "block-workshop",
+          "kind": "return",
+          "value": "WorkshopVisuals.BlockedWalkway(left - 387.0, top - 221.0, right - 387.0, bottom - 221.0) || WorkshopVisuals.BlockedCourtyard(left - 176.0, top - 148.0, right - 176.0, bottom - 148.0)"
+        }
+      ]
+    },
+    {
+      "id": "slide-room",
+      "kind": "routine",
+      "name": "SlideRoom",
+      "result": "RoomPoint",
+      "owner": "",
+      "parameters": [
+        {
+          "name": "room",
+          "type": "string"
+        },
+        {
+          "name": "x",
+          "type": "f64"
+        },
+        {
+          "name": "y",
+          "type": "f64"
+        },
+        {
+          "name": "dx",
+          "type": "f64"
+        },
+        {
+          "name": "dy",
+          "type": "f64"
+        },
+        {
+          "name": "halfWidth",
+          "type": "f64",
+          "default": "8.0"
+        },
+        {
+          "name": "halfHeight",
+          "type": "f64",
+          "default": "7.0"
+        }
+      ],
+      "actions": [
+        {
+          "id": "slide-x",
+          "kind": "local",
+          "name": "nextX",
+          "type": "f64",
+          "initializer": "x + dx"
+        },
+        {
+          "id": "slide-y",
+          "kind": "local",
+          "name": "nextY",
+          "type": "f64",
+          "initializer": "y + dy"
+        },
+        {
+          "id": "slide-block-x",
+          "kind": "if",
+          "test": "RoomBlocked(room, nextX - halfWidth, y - halfHeight, nextX + halfWidth, y + halfHeight)",
+          "actions": [
+            {
+              "id": "keep-old-x",
+              "kind": "setVariable",
+              "target": "nextX",
+              "value": "x",
+              "operation": "set"
+            }
+          ]
+        },
+        {
+          "id": "slide-block-y",
+          "kind": "if",
+          "test": "RoomBlocked(room, nextX - halfWidth, nextY - halfHeight, nextX + halfWidth, nextY + halfHeight)",
+          "actions": [
+            {
+              "id": "keep-old-y",
+              "kind": "setVariable",
+              "target": "nextY",
+              "value": "y",
+              "operation": "set"
+            }
+          ]
+        },
+        {
+          "id": "slide-result",
+          "kind": "return",
+          "value": "RoomPoint(nextX, nextY)"
+        }
+      ]
+    },
+    {
+      "id": "room-spawn",
+      "kind": "routine",
+      "name": "RoomSpawn",
+      "result": "RoomPoint",
+      "owner": "",
+      "parameters": [
+        {
+          "name": "room",
+          "type": "string"
+        },
+        {
+          "name": "spawn",
+          "type": "string"
+        }
+      ],
+      "actions": [
+        {
+          "id": "search-spawn",
+          "kind": "local",
+          "name": "point",
+          "type": "Optional<WorkshopVisuals.RoomMarker>",
+          "initializer": "WorkshopVisuals.FindMarkers(spawn)"
+        },
+        {
+          "id": "spawn-matches",
+          "kind": "if",
+          "test": "point.HasValue && point.Value.kind == \"spawn\" && point.Value.room == room",
+          "actions": [
+            {
+              "id": "spawn-position",
+              "kind": "return",
+              "value": "RoomCellPosition(room, f64(point.Value.x), f64(point.Value.y))"
+            }
+          ]
+        },
+        {
+          "id": "default-storage-spawn",
+          "kind": "if",
+          "test": "room == \"StorageRoom\"",
+          "actions": [
+            {
+              "id": "fallback-storage",
+              "kind": "return",
+              "value": "RoomCellPosition(room, 1.0, 3.0)"
+            }
+          ]
+        },
+        {
+          "id": "fallback-workshop",
+          "kind": "return",
+          "value": "RoomCellPosition(room, -2.0, 0.0)"
+        }
+      ]
+    },
+    {
+      "id": "marker-check",
+      "kind": "routine",
+      "name": "MarkerContains",
+      "result": "bool",
+      "owner": "",
+      "parameters": [
+        {
+          "name": "room",
+          "type": "string"
+        },
+        {
+          "name": "object",
+          "type": "WorkshopVisuals.RoomMarker"
+        },
+        {
+          "name": "x",
+          "type": "f64"
+        },
+        {
+          "name": "y",
+          "type": "f64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "marker-position",
+          "kind": "local",
+          "name": "point",
+          "type": "RoomPoint",
+          "initializer": "RoomCellPosition(room, f64(object.x), f64(object.y))"
+        },
+        {
+          "id": "inside-marker",
+          "kind": "return",
+          "value": "Math.Abs(x - point.x) <= object.width / 2.0 && Math.Abs(y - point.y) <= object.height / 2.0"
+        }
+      ]
+    },
+    {
+      "id": "marker-at",
+      "kind": "routine",
+      "name": "MarkerNear",
+      "result": "Optional<WorkshopVisuals.RoomMarker>",
+      "owner": "",
+      "parameters": [
+        {
+          "name": "room",
+          "type": "string"
+        },
+        {
+          "name": "kind",
+          "type": "string"
+        },
+        {
+          "name": "x",
+          "type": "f64"
+        },
+        {
+          "name": "y",
+          "type": "f64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "room-markers",
+          "kind": "for",
+          "start": "0",
+          "end": "WorkshopVisuals.RoomMarkersCount(room) - 1",
+          "step": "1",
+          "index": "index",
+          "actions": [
+            {
+              "id": "marker",
+              "kind": "local",
+              "name": "object",
+              "type": "WorkshopVisuals.RoomMarker",
+              "initializer": "WorkshopVisuals.RoomMarkersAt(room, index).Value"
+            },
+            {
+              "id": "marker-nearby",
+              "kind": "if",
+              "test": "object.kind == kind && MarkerContains(room, object, x, y)",
+              "actions": [
+                {
+                  "id": "found-marker",
+                  "kind": "return",
+                  "value": "Some(object)"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "none-nearby",
+          "kind": "return",
+          "value": "None()"
+        }
+      ]
+    },
+    {
+      "id": "room-door",
+      "kind": "routine",
+      "name": "DoorDestination",
+      "result": "Optional<WorkshopVisuals.RoomMarker>",
+      "owner": "",
+      "parameters": [
+        {
+          "name": "room",
+          "type": "string"
+        },
+        {
+          "name": "x",
+          "type": "f64"
+        },
+        {
+          "name": "y",
+          "type": "f64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "door-here",
+          "kind": "local",
+          "name": "door",
+          "type": "Optional<WorkshopVisuals.RoomMarker>",
+          "initializer": "MarkerNear(room, \"door\", x, y)"
+        },
+        {
+          "id": "has-door-link",
+          "kind": "if",
+          "test": "door.HasValue && door.Value.targetSpawn.HasValue",
+          "actions": [
+            {
+              "id": "resolve-door-target",
+              "kind": "return",
+              "value": "WorkshopVisuals.ResolveMarkers(door.Value.targetSpawn.Value)"
+            }
+          ]
+        },
+        {
+          "id": "no-door",
+          "kind": "return",
+          "value": "None()"
+        }
+      ]
+    },
+    {
+      "id": "CameraAxisTarget",
+      "kind": "routine",
+      "name": "CameraAxisTarget",
+      "owner": "",
+      "result": "f64",
+      "parameters": [
+        {
+          "name": "focus",
+          "type": "f64"
+        },
+        {
+          "name": "view",
+          "type": "f64"
+        },
+        {
+          "name": "edgeA",
+          "type": "f64"
+        },
+        {
+          "name": "edgeB",
+          "type": "f64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "local-first",
+          "kind": "local",
+          "name": "first",
+          "type": "f64",
+          "initializer": "Math.Min(edgeA, edgeB)"
+        },
+        {
+          "id": "local-last",
+          "kind": "local",
+          "name": "last",
+          "type": "f64",
+          "initializer": "Math.Max(edgeA, edgeB)"
+        },
+        {
+          "id": "view-larger-than-bounds",
+          "kind": "if",
+          "test": "last - first <= view",
+          "actions": [
+            {
+              "id": "room-midpoint",
+              "kind": "return",
+              "value": "(first + last) / 2.0"
+            }
+          ]
+        },
+        {
+          "id": "clamped-focus",
+          "kind": "return",
+          "value": "clamp(focus, first + view / 2.0, last - view / 2.0)"
+        }
+      ]
+    },
+    {
+      "id": "WorkshopCameraZoom",
+      "kind": "routine",
+      "name": "WorkshopCameraZoom",
+      "owner": "",
+      "result": "f64",
+      "parameters": [
+        {
+          "name": "input",
+          "type": "f64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "valid-zoom",
+          "kind": "return",
+          "value": "clamp(input, 0.5, 3.0)"
+        }
+      ]
+    },
+    {
+      "id": "WorkshopCameraFocus",
+      "kind": "routine",
+      "name": "WorkshopCameraFocus",
+      "owner": "",
+      "result": "RoomPoint",
+      "parameters": [
+        {
+          "name": "settings",
+          "type": "WorkshopGameplay.CameraSettings"
+        },
+        {
+          "name": "target",
+          "type": "RoomPoint"
+        },
+        {
+          "name": "zoom",
+          "type": "f64"
+        },
+        {
+          "name": "width",
+          "type": "f64"
+        },
+        {
+          "name": "height",
+          "type": "f64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "local-focus",
+          "kind": "local",
+          "name": "focus",
+          "type": "RoomPoint",
+          "initializer": "target"
+        },
+        {
+          "id": "fixed-view",
+          "kind": "if",
+          "test": "!settings.follows",
+          "actions": [
+            {
+              "id": "fixed-point",
+              "kind": "setVariable",
+              "target": "focus",
+              "operation": "set",
+              "value": "RoomPoint(settings.fixedX, settings.fixedY)"
+            }
+          ]
+        },
+        {
+          "id": "camera-focus",
+          "kind": "return",
+          "value": "RoomPoint(CameraAxisTarget(focus.x, width / WorkshopCameraZoom(zoom), settings.left, settings.right), CameraAxisTarget(focus.y, height / WorkshopCameraZoom(zoom), settings.top, settings.bottom))"
+        }
+      ]
+    },
+    {
+      "id": "WorkshopCameraFollow",
+      "kind": "routine",
+      "name": "WorkshopCameraFollow",
+      "owner": "",
+      "result": "RoomPoint",
+      "parameters": [
+        {
+          "name": "settings",
+          "type": "WorkshopGameplay.CameraSettings"
+        },
+        {
+          "name": "current",
+          "type": "RoomPoint"
+        },
+        {
+          "name": "target",
+          "type": "RoomPoint"
+        },
+        {
+          "name": "zoom",
+          "type": "f64"
+        },
+        {
+          "name": "width",
+          "type": "f64"
+        },
+        {
+          "name": "height",
+          "type": "f64"
+        },
+        {
+          "name": "delta",
+          "type": "f64"
+        }
+      ],
+      "actions": [
+        {
+          "id": "local-goal",
+          "kind": "local",
+          "name": "goal",
+          "type": "RoomPoint",
+          "initializer": "WorkshopCameraFocus(settings, target, zoom, width, height)"
+        },
+        {
+          "id": "fixed-camera",
+          "kind": "if",
+          "test": "!settings.follows",
+          "actions": [
+            {
+              "id": "fixed-goal",
+              "kind": "return",
+              "value": "goal"
+            }
+          ]
+        },
+        {
+          "id": "local-weight",
+          "kind": "local",
+          "name": "weight",
+          "type": "f64",
+          "initializer": "1.0 - Math.Exp(-Math.Max(settings.response, 0.0) * Math.Max(delta, 0.0))"
+        },
+        {
+          "id": "local-next",
+          "kind": "local",
+          "name": "next",
+          "type": "RoomPoint",
+          "initializer": "RoomPoint(current.x + (goal.x - current.x) * weight, current.y + (goal.y - current.y) * weight)"
+        },
+        {
+          "id": "bounded-follow",
+          "kind": "return",
+          "value": "WorkshopCameraFocus(settings, next, zoom, width, height)"
+        }
+      ]
+    },
+    {
+      "id": "RoomMarkerBounds",
+      "kind": "routine",
+      "name": "RoomMarkerBounds",
+      "owner": "",
+      "result": "Actors.Bounds",
+      "parameters": [
+        {
+          "name": "room",
+          "type": "string"
+        },
+        {
+          "name": "marker",
+          "type": "WorkshopVisuals.RoomMarker"
+        }
+      ],
+      "actions": [
+        {
+          "id": "reusable-actors-37",
+          "kind": "local",
+          "name": "center",
+          "type": "RoomPoint",
+          "initializer": "RoomCellPosition(room, f64(marker.x), f64(marker.y))"
+        },
+        {
+          "id": "reusable-actors-38",
+          "kind": "return",
+          "value": "Actors.Bounds(center.x, center.y, f64(marker.width) / 2.0, f64(marker.height) / 2.0)"
+        }
+      ]
+    }
+  ]
+}

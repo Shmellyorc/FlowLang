@@ -6,6 +6,15 @@
 namespace flow::studio {
 
 enum class Theme { Dark, Light };
+enum class ExpressionDisplay { Full, Compact };
+
+struct EditorPreferences {
+    ExpressionDisplay expressionDisplay = ExpressionDisplay::Full;
+    int textSize = 13;
+    bool signatureHints = true;
+
+    bool operator==(const EditorPreferences&) const = default;
+};
 
 struct StudioColors {
     QColor chrome;

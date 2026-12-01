@@ -1,0 +1,371 @@
+{
+  "format": "flowlang.func",
+  "version": 3,
+  "id": "opengl-window-controls",
+  "blocks": [
+    {
+      "id": "window-info",
+      "kind": "comment",
+      "text": "Game blocks can override the startup defaults. Pointer coordinates are in the logical viewport."
+    },
+    {
+      "id": "HandleWorkshopWindow",
+      "kind": "routine",
+      "name": "HandleWorkshopWindow",
+      "owner": "",
+      "result": "void",
+      "parameters": [],
+      "actions": [
+        {
+          "id": "game-scale-none",
+          "kind": "if",
+          "test": "GameWindow.KeyPressed(\"1\")",
+          "actions": [
+            {
+              "id": "game-set-none",
+              "kind": "invoke",
+              "target": "Draw2D.Viewport",
+              "arguments": [
+                "Draw2D.ViewportWidth()",
+                "Draw2D.ViewportHeight()",
+                "\"none\""
+              ]
+            },
+            {
+              "id": "game-log-none",
+              "kind": "consolePrint",
+              "argument": "\"Viewport scale: none.\""
+            }
+          ]
+        },
+        {
+          "id": "game-scale-pixelPerfect",
+          "kind": "if",
+          "test": "GameWindow.KeyPressed(\"2\")",
+          "actions": [
+            {
+              "id": "game-set-pixelPerfect",
+              "kind": "invoke",
+              "target": "Draw2D.Viewport",
+              "arguments": [
+                "Draw2D.ViewportWidth()",
+                "Draw2D.ViewportHeight()",
+                "\"pixelPerfect\""
+              ]
+            },
+            {
+              "id": "game-log-pixelPerfect",
+              "kind": "consolePrint",
+              "argument": "\"Viewport scale: pixelPerfect.\""
+            }
+          ]
+        },
+        {
+          "id": "game-scale-fit",
+          "kind": "if",
+          "test": "GameWindow.KeyPressed(\"3\")",
+          "actions": [
+            {
+              "id": "game-set-fit",
+              "kind": "invoke",
+              "target": "Draw2D.Viewport",
+              "arguments": [
+                "Draw2D.ViewportWidth()",
+                "Draw2D.ViewportHeight()",
+                "\"fit\""
+              ]
+            },
+            {
+              "id": "game-log-fit",
+              "kind": "consolePrint",
+              "argument": "\"Viewport scale: fit.\""
+            }
+          ]
+        },
+        {
+          "id": "game-scale-fill",
+          "kind": "if",
+          "test": "GameWindow.KeyPressed(\"4\")",
+          "actions": [
+            {
+              "id": "game-set-fill",
+              "kind": "invoke",
+              "target": "Draw2D.Viewport",
+              "arguments": [
+                "Draw2D.ViewportWidth()",
+                "Draw2D.ViewportHeight()",
+                "\"fill\""
+              ]
+            },
+            {
+              "id": "game-log-fill",
+              "kind": "consolePrint",
+              "argument": "\"Viewport scale: fill.\""
+            }
+          ]
+        },
+        {
+          "id": "game-scale-stretch",
+          "kind": "if",
+          "test": "GameWindow.KeyPressed(\"5\")",
+          "actions": [
+            {
+              "id": "game-set-stretch",
+              "kind": "invoke",
+              "target": "Draw2D.Viewport",
+              "arguments": [
+                "Draw2D.ViewportWidth()",
+                "Draw2D.ViewportHeight()",
+                "\"stretch\""
+              ]
+            },
+            {
+              "id": "game-log-stretch",
+              "kind": "consolePrint",
+              "argument": "\"Viewport scale: stretch.\""
+            }
+          ]
+        },
+        {
+          "id": "game-toggle-desktop",
+          "kind": "if",
+          "test": "GameWindow.KeyPressed(\"F11\")",
+          "actions": [
+            {
+              "id": "game-is-desktop",
+              "kind": "if",
+              "test": "GameWindow.Mode() == \"desktopFullscreen\"",
+              "actions": [
+                {
+                  "id": "game-restore-window",
+                  "kind": "invoke",
+                  "target": "ChangeWorkshopMode",
+                  "arguments": [
+                    "\"windowed\""
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "game-enter-desktop",
+              "kind": "else",
+              "actions": [
+                {
+                  "id": "game-request-desktop",
+                  "kind": "invoke",
+                  "target": "ChangeWorkshopMode",
+                  "arguments": [
+                    "\"desktopFullscreen\""
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "game-toggle-exclusive",
+          "kind": "if",
+          "test": "GameWindow.KeyPressed(\"F10\")",
+          "actions": [
+            {
+              "id": "game-is-exclusive",
+              "kind": "if",
+              "test": "GameWindow.Mode() == \"exclusiveFullscreen\"",
+              "actions": [
+                {
+                  "id": "game-leave-exclusive",
+                  "kind": "invoke",
+                  "target": "ChangeWorkshopMode",
+                  "arguments": [
+                    "\"windowed\""
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "game-enter-exclusive",
+              "kind": "else",
+              "actions": [
+                {
+                  "id": "game-request-exclusive",
+                  "kind": "invoke",
+                  "target": "ChangeWorkshopMode",
+                  "arguments": [
+                    "\"exclusiveFullscreen\""
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "game-resize-demo",
+          "kind": "if",
+          "test": "GameWindow.KeyPressed(\"F8\")",
+          "actions": [
+            {
+              "id": "game-resize-done",
+              "kind": "if",
+              "test": "GameWindow.Resize(800, 480)",
+              "actions": [
+                {
+                  "id": "game-resize-log",
+                  "kind": "consolePrint",
+                  "argument": "\"Window resized through a block.\""
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "if",
+          "id": "filter-crisp",
+          "test": "GameWindow.KeyPressed(\"F6\")",
+          "actions": [
+            {
+              "kind": "invoke",
+              "id": "apply-filter-crisp",
+              "target": "Draw2D.ViewportFilter",
+              "arguments": [
+                "\"crisp\""
+              ]
+            },
+            {
+              "kind": "consolePrint",
+              "id": "log-filter-crisp",
+              "argument": "\"Viewport filter: crisp.\""
+            }
+          ]
+        },
+        {
+          "kind": "if",
+          "id": "filter-smooth",
+          "test": "GameWindow.KeyPressed(\"F7\")",
+          "actions": [
+            {
+              "kind": "invoke",
+              "id": "apply-filter-smooth",
+              "target": "Draw2D.ViewportFilter",
+              "arguments": [
+                "\"smooth\""
+              ]
+            },
+            {
+              "kind": "consolePrint",
+              "id": "log-filter-smooth",
+              "argument": "\"Viewport filter: smooth.\""
+            }
+          ]
+        },
+        {
+          "id": "game-pointer",
+          "kind": "if",
+          "test": "GameWindow.MousePressed()",
+          "actions": [
+            {
+              "id": "game-click-x",
+              "kind": "setVariable",
+              "target": "clickX",
+              "value": "Math.Round(GameWindow.MouseX())",
+              "operation": "set"
+            },
+            {
+              "id": "game-click-y",
+              "kind": "setVariable",
+              "target": "clickY",
+              "value": "Math.Round(GameWindow.MouseY())",
+              "operation": "set"
+            },
+            {
+              "id": "game-click-log",
+              "kind": "consolePrint",
+              "argument": "$\"Viewport click {clickX}, {clickY}.\""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ChangeWorkshopMode",
+      "kind": "routine",
+      "name": "ChangeWorkshopMode",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "mode",
+          "type": "string"
+        }
+      ],
+      "actions": [
+        {
+          "id": "game-change-mode",
+          "kind": "if",
+          "test": "GameWindow.SetMode(mode)",
+          "actions": [
+            {
+              "id": "game-new-mode",
+              "kind": "consolePrint",
+              "argument": "$\"Window mode: {GameWindow.Mode()}.\""
+            }
+          ]
+        },
+        {
+          "id": "game-mode-failed",
+          "kind": "else",
+          "actions": [
+            {
+              "id": "game-mode-error",
+              "kind": "consolePrint",
+              "argument": "GameWindow.Error()"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PaintWorkshopPointer",
+      "kind": "routine",
+      "name": "PaintWorkshopPointer",
+      "owner": "",
+      "result": "void",
+      "parameters": [],
+      "actions": [
+        {
+          "id": "game-pointer-camera",
+          "kind": "invoke",
+          "target": "Draw2D.Camera",
+          "arguments": [
+            "0.0",
+            "0.0",
+            "1.0"
+          ]
+        },
+        {
+          "id": "game-pointer-h",
+          "kind": "invoke",
+          "target": "Draw2D.Rectangle",
+          "arguments": [
+            "clickX - 6.0",
+            "clickY",
+            "13.0",
+            "1.0",
+            "4294967295"
+          ]
+        },
+        {
+          "id": "game-pointer-v",
+          "kind": "invoke",
+          "target": "Draw2D.Rectangle",
+          "arguments": [
+            "clickX",
+            "clickY - 6.0",
+            "1.0",
+            "13.0",
+            "4294967295"
+          ]
+        }
+      ]
+    }
+  ]
+}

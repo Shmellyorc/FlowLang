@@ -22,7 +22,7 @@ public:
     void setControls(const QList<QAction*>& actions);
     QStringList watches() const { return watches_; }
     void setWatches(QStringList watches);
-    void setFrames(const QJsonArray& frames, const QHash<QString, QString>& filenames);
+    void setFrames(const QJsonArray& frames, const QHash<QString, QString>& filenames, bool navigate);
     void clearFrames(const QString& status);
     QWidget* watchPanel() const { return watchPanel_; }
 
@@ -31,7 +31,7 @@ signals:
     void watchesChanged();
 
 private:
-    void selectFrame(int row);
+    void selectFrame(int row, bool navigate = true);
     void updateWatches();
 
     QHBoxLayout* controls_;

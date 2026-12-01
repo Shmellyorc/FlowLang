@@ -1,0 +1,147 @@
+{
+  "format": "flowlang.test",
+  "version": 3,
+  "id": "opengl-Workshop.test",
+  "blocks": [
+    {
+      "id": "blocked-door",
+      "kind": "test",
+      "name": "Plate arms the door and resolves the Storage spawn",
+      "actions": [
+        {
+          "id": "gl-block-186",
+          "kind": "local",
+          "name": "definition",
+          "type": "WorkshopGameplay.ActorDefinition",
+          "initializer": "WorkshopGameplay.FindActors(\"player\").Value"
+        },
+        {
+          "id": "gl-block-187",
+          "kind": "local",
+          "name": "plate",
+          "type": "RoomPoint",
+          "initializer": "RoomCellPosition(\"Workshop\", -1.0, 0.0)"
+        },
+        {
+          "id": "gl-block-188",
+          "kind": "local",
+          "name": "door",
+          "type": "RoomPoint",
+          "initializer": "RoomCellPosition(\"Workshop\", 5.0, 2.0)"
+        },
+        {
+          "id": "gl-block-189",
+          "kind": "assertion",
+          "assertion": "Assert Is None",
+          "actual": "UnlockedDestination(\"Workshop\", door, false)"
+        },
+        {
+          "id": "gl-block-190",
+          "kind": "local",
+          "name": "hit",
+          "type": "Actors.TriggerEvent",
+          "initializer": "PressurePlate(plate, definition, false)"
+        },
+        {
+          "id": "gl-block-191",
+          "kind": "assertion",
+          "assertion": "Assert True",
+          "actual": "hit.entered"
+        },
+        {
+          "id": "gl-block-192",
+          "kind": "assertion",
+          "assertion": "Assert False",
+          "actual": "PressurePlate(plate, definition, true).entered"
+        },
+        {
+          "id": "gl-block-193",
+          "kind": "assertion",
+          "assertion": "Assert True",
+          "actual": "PressurePlate(door, definition, true).exited"
+        },
+        {
+          "id": "gl-block-194",
+          "kind": "local",
+          "name": "target",
+          "type": "Optional<WorkshopVisuals.RoomMarker>",
+          "initializer": "UnlockedDestination(\"Workshop\", door, hit.entered)"
+        },
+        {
+          "id": "gl-block-195",
+          "kind": "assertion",
+          "assertion": "Assert Has Value",
+          "actual": "target"
+        },
+        {
+          "id": "gl-block-196",
+          "kind": "assertion",
+          "assertion": "Assert Equal",
+          "actual": "target.Value.room",
+          "expected": "\"StorageRoom\""
+        },
+        {
+          "id": "gl-block-197",
+          "kind": "assertion",
+          "assertion": "Assert Equal",
+          "actual": "target.Value.id",
+          "expected": "\"storage-entry\""
+        },
+        {
+          "id": "gl-block-198",
+          "kind": "assertion",
+          "assertion": "Assert Equal",
+          "actual": "RoomSpawn(target.Value.room, target.Value.id).x",
+          "expected": "120.0"
+        }
+      ]
+    },
+    {
+      "id": "headless-move",
+      "kind": "test",
+      "name": "Workshop movement reads actor speed and tile collision without SDL",
+      "actions": [
+        {
+          "id": "gl-block-199",
+          "kind": "local",
+          "name": "definition",
+          "type": "WorkshopGameplay.ActorDefinition",
+          "initializer": "WorkshopGameplay.FindActors(\"player\").Value"
+        },
+        {
+          "id": "gl-block-200",
+          "kind": "local",
+          "name": "start",
+          "type": "RoomPoint",
+          "initializer": "RoomSpawn(\"Workshop\", \"workshop-start\")"
+        },
+        {
+          "id": "gl-block-201",
+          "kind": "local",
+          "name": "next",
+          "type": "RoomPoint",
+          "initializer": "MovePlayer(\"Workshop\", start, 1.0, 0.0, 0.02, definition)"
+        },
+        {
+          "id": "gl-block-202",
+          "kind": "assertion",
+          "assertion": "Assert True",
+          "actual": "next.x > start.x"
+        },
+        {
+          "id": "gl-block-203",
+          "kind": "assertion",
+          "assertion": "Assert True",
+          "actual": "RoomBlocked(\"Workshop\", 416.0, 217.0, 418.0, 225.0)"
+        },
+        {
+          "id": "gl-block-204",
+          "kind": "assertion",
+          "assertion": "Assert Equal",
+          "actual": "BindingKey(\"door\")",
+          "expected": "\"D\""
+        }
+      ]
+    }
+  ]
+}

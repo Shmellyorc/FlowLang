@@ -1,20 +1,30 @@
 #include "runtime.h"
+#include "events.h"
 
 #include <gc.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
+static int scene_stack_overflow;
 
 void flow_initialize(void)
 {
     GC_INIT();
+    scene_stack_overflow = 0;
+    flow_events_reset();
 }
 
 int flow_runtime_status(void)
 {
     const int flush_status = fflush(stdout);
-    return (flush_status == EOF || ferror(stdout)) ? EXIT_FAILURE : EXIT_SUCCESS;
+    return (flush_status == EOF || ferror(stdout) || scene_stack_overflow) ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
 void flow_print_string(const char* text, uint64_t length)
@@ -108,6 +118,26 @@ void flow_range_step_error(void)
 {
     fputs("FlowLang runtime error: A For loop step must be nonzero.\n", stderr);
     exit(EXIT_FAILURE);
+}
+
+double flow_scene_clock(void)
+{
+#ifdef _WIN32
+    LARGE_INTEGER now, frequency;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    return (double)now.QuadPart / (double)frequency.QuadPart;
+#else
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)now.tv_sec + (double)now.tv_nsec * 1e-9;
+#endif
+}
+
+void flow_scene_stack_limit(uint32_t limit)
+{
+    scene_stack_overflow = 1;
+    fprintf(stderr, "FlowLang runtime error: The scene stack reached its limit of %" PRIu32 " active scenes.\n", limit);
 }
 
 void flow_outcome_error(int field)

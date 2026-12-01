@@ -54,36 +54,36 @@ void flow_console_read(FlowValue* result)
     *result = (FlowValue){0, line, length};
 }
 
-static void quoted(const unsigned char* data, uint64_t length)
+static void quoted(FILE* output, const unsigned char* data, uint64_t length)
 {
-    fputc('"', stdout);
+    fputc('"', output);
     uint64_t start = 0;
     for (uint64_t i = 0; i < length; ++i) {
         const unsigned char character = data[i];
         if (character >= 32 && character != '"' && character != '\\')
             continue;
         if (i > start)
-            fwrite(data + start, 1, (size_t)(i - start), stdout);
+            fwrite(data + start, 1, (size_t)(i - start), output);
         if (character == '"' || character == '\\') {
-            fputc('\\', stdout);
-            fputc(character, stdout);
+            fputc('\\', output);
+            fputc(character, output);
         } else if (character == '\n') {
-            fputs("\\n", stdout);
+            fputs("\\n", output);
         } else if (character == '\r') {
-            fputs("\\r", stdout);
+            fputs("\\r", output);
         } else if (character == '\t') {
-            fputs("\\t", stdout);
+            fputs("\\t", output);
         } else {
-            printf("\\u%04x", (unsigned)character);
+            fprintf(output, "\\u%04x", (unsigned)character);
         }
         start = i + 1;
     }
     if (length > start)
-        fwrite(data + start, 1, (size_t)(length - start), stdout);
-    fputc('"', stdout);
+        fwrite(data + start, 1, (size_t)(length - start), output);
+    fputc('"', output);
 }
 
-static size_t utf8(uint32_t character, unsigned char text[4])
+size_t flow_encode_utf8(uint32_t character, unsigned char text[4])
 {
     if (character < 0x80) {
         text[0] = (unsigned char)character;
@@ -107,49 +107,54 @@ static size_t utf8(uint32_t character, unsigned char text[4])
     return 4;
 }
 
-void flow_console_part(int format, uint64_t bits, const char* text, uint64_t length)
+void flow_console_part_to(FILE* output, int format, uint64_t bits, const char* text, uint64_t length)
 {
     switch ((FlowConsoleFormat)format) {
     case FLOW_CONSOLE_TEXT:
         if (length)
-            fwrite(text, 1, (size_t)length, stdout);
+            fwrite(text, 1, (size_t)length, output);
         break;
-    case FLOW_CONSOLE_QUOTED: quoted((const unsigned char*)text, length); break;
+    case FLOW_CONSOLE_QUOTED: quoted(output, (const unsigned char*)text, length); break;
     case FLOW_CONSOLE_SIGNED: {
         int64_t number;
         memcpy(&number, &bits, sizeof(number));
-        printf("%" PRId64, number);
+        fprintf(output, "%" PRId64, number);
         break;
     }
-    case FLOW_CONSOLE_UNSIGNED: printf("%" PRIu64, bits); break;
+    case FLOW_CONSOLE_UNSIGNED: fprintf(output, "%" PRIu64, bits); break;
     case FLOW_CONSOLE_REAL: {
         double number;
         memcpy(&number, &bits, sizeof(number));
-        printf("%.*g", (int)length, number);
+        fprintf(output, "%.*g", (int)length, number);
         break;
     }
-    case FLOW_CONSOLE_BOOL: fputs(bits ? "true" : "false", stdout); break;
+    case FLOW_CONSOLE_BOOL: fputs(bits ? "true" : "false", output); break;
     case FLOW_CONSOLE_CHAR:
     case FLOW_CONSOLE_QUOTED_CHAR: {
         unsigned char character[4];
-        const size_t count = utf8((uint32_t)bits, character);
+        const size_t count = flow_encode_utf8((uint32_t)bits, character);
         if (format == FLOW_CONSOLE_QUOTED_CHAR)
-            quoted(character, count);
+            quoted(output, character, count);
         else
-            fwrite(character, 1, count, stdout);
+            fwrite(character, 1, count, output);
         break;
     }
     case FLOW_CONSOLE_JSON: {
         if (!text) {
-            fputs("null", stdout);
+            fputs("null", output);
             break;
         }
         const FlowValue arguments[3] = {{0, text, 0}, {0}, {0}};
         FlowValue result = {0};
         flow_standard_call(FLOW_JSON_STRINGIFY, arguments, &result);
         if (result.length)
-            fwrite(result.data, 1, (size_t)result.length, stdout);
+            fwrite(result.data, 1, (size_t)result.length, output);
         break;
     }
     }
+}
+
+void flow_console_part(int format, uint64_t bits, const char* text, uint64_t length)
+{
+    flow_console_part_to(stdout, format, bits, text, length);
 }

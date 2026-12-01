@@ -1,0 +1,543 @@
+{
+  "format": "flowlang.scene",
+  "version": 3,
+  "id": "opengl-workshop.scene",
+  "blocks": [
+    {
+      "id": "Workshop",
+      "kind": "scene",
+      "name": "Workshop",
+      "parameters": [
+        {
+          "name": "spawn",
+          "type": "string",
+          "default": "\"workshop-start\""
+        }
+      ],
+      "actions": [
+        {
+          "id": "gl-block-121",
+          "kind": "sceneEnter",
+          "actions": [
+            {
+              "id": "gl-block-61",
+              "kind": "consolePrint",
+              "argument": "$\"Entered Workshop at {spawn}.\""
+            },
+            {
+              "id": "gl-block-62",
+              "kind": "local",
+              "name": "definition",
+              "type": "WorkshopGameplay.ActorDefinition",
+              "initializer": "WorkshopGameplay.FindActors(\"player\").Value"
+            },
+            {
+              "id": "gl-block-63",
+              "kind": "local",
+              "name": "point",
+              "type": "RoomPoint",
+              "initializer": "RoomSpawn(\"Workshop\", spawn)"
+            },
+            {
+              "id": "gl-block-64",
+              "kind": "local",
+              "name": "world",
+              "type": "Actors.World",
+              "initializer": "Actors.NewWorld()"
+            },
+            {
+              "id": "spawn-player",
+              "kind": "invoke",
+              "target": "Actors.Spawn",
+              "arguments": [
+                "world",
+                "\"player\"",
+                "\"WorkshopGameplay/Actors/player\"",
+                "Actors.Bounds(point.x, point.y, definition.halfWidth, definition.halfHeight)"
+              ],
+              "destination": "spawned",
+              "declareResult": true
+            },
+            {
+              "id": "gl-block-65",
+              "kind": "local",
+              "name": "player",
+              "type": "Actors.Actor",
+              "initializer": "spawned.Value"
+            },
+            {
+              "id": "gl-block-66",
+              "kind": "local",
+              "name": "facing",
+              "type": "string",
+              "initializer": "definition.initialFacing"
+            },
+            {
+              "id": "gl-block-67",
+              "kind": "local",
+              "name": "unlocked",
+              "type": "bool",
+              "initializer": "false"
+            },
+            {
+              "id": "gl-block-68",
+              "kind": "local",
+              "name": "inside",
+              "type": "bool",
+              "initializer": "false"
+            },
+            {
+              "id": "gl-block-69",
+              "kind": "local",
+              "name": "door",
+              "type": "Actors.Bounds",
+              "initializer": "RoomMarkerBounds(\"Workshop\", WorkshopVisuals.FindMarkers(\"workshop-door\").Value)"
+            },
+            {
+              "id": "gl-block-70",
+              "kind": "local",
+              "name": "cam",
+              "type": "WorkshopGameplay.CameraSettings",
+              "initializer": "WorkshopGameplay.FindCameras(\"Workshop\").Value"
+            },
+            {
+              "id": "gl-block-71",
+              "kind": "local",
+              "name": "focus",
+              "type": "RoomPoint",
+              "initializer": "WorkshopCameraFocus(cam, point, cam.zoom, f64(Draw2D.ViewportWidth()), f64(Draw2D.ViewportHeight()))"
+            },
+            {
+              "id": "gl-block-72",
+              "kind": "local",
+              "name": "upKey",
+              "type": "string",
+              "initializer": "BindingKey(\"move-up\")"
+            },
+            {
+              "id": "gl-block-73",
+              "kind": "local",
+              "name": "downKey",
+              "type": "string",
+              "initializer": "BindingKey(\"move-down\")"
+            },
+            {
+              "id": "gl-block-74",
+              "kind": "local",
+              "name": "leftKey",
+              "type": "string",
+              "initializer": "BindingKey(\"move-left\")"
+            },
+            {
+              "id": "gl-block-75",
+              "kind": "local",
+              "name": "rightKey",
+              "type": "string",
+              "initializer": "BindingKey(\"move-right\")"
+            },
+            {
+              "id": "gl-block-76",
+              "kind": "local",
+              "name": "doorKey",
+              "type": "string",
+              "initializer": "BindingKey(\"door\")"
+            },
+            {
+              "id": "gl-block-77",
+              "kind": "local",
+              "name": "plate",
+              "type": "Actors.Bounds",
+              "initializer": "RoomMarkerBounds(\"Workshop\", WorkshopVisuals.FindMarkers(\"workshop-pressure-plate\").Value)"
+            }
+          ]
+        },
+        {
+          "id": "gl-block-122",
+          "kind": "sceneUpdate",
+          "actions": [
+            {
+              "id": "gl-block-79",
+              "kind": "if",
+              "test": "!GameWindow.Poll() || GameWindow.KeyPressed(\"Escape\")",
+              "actions": [
+                {
+                  "id": "gl-block-78",
+                  "kind": "stopScenes"
+                }
+              ]
+            },
+            {
+              "id": "game-window-controls",
+              "kind": "invoke",
+              "target": "HandleWorkshopWindow",
+              "arguments": []
+            },
+            {
+              "id": "gl-block-80",
+              "kind": "local",
+              "name": "dx",
+              "type": "f64",
+              "initializer": "0.0"
+            },
+            {
+              "id": "gl-block-81",
+              "kind": "local",
+              "name": "dy",
+              "type": "f64",
+              "initializer": "0.0"
+            },
+            {
+              "id": "gl-block-83",
+              "kind": "if",
+              "test": "GameWindow.KeyDown(leftKey)",
+              "actions": [
+                {
+                  "id": "gl-block-82",
+                  "kind": "setVariable",
+                  "target": "dx",
+                  "operation": "set",
+                  "value": "dx - 1.0"
+                }
+              ]
+            },
+            {
+              "id": "gl-block-85",
+              "kind": "if",
+              "test": "GameWindow.KeyDown(rightKey)",
+              "actions": [
+                {
+                  "id": "gl-block-84",
+                  "kind": "setVariable",
+                  "target": "dx",
+                  "operation": "set",
+                  "value": "dx + 1.0"
+                }
+              ]
+            },
+            {
+              "id": "gl-block-87",
+              "kind": "if",
+              "test": "GameWindow.KeyDown(upKey)",
+              "actions": [
+                {
+                  "id": "gl-block-86",
+                  "kind": "setVariable",
+                  "target": "dy",
+                  "operation": "set",
+                  "value": "dy - 1.0"
+                }
+              ]
+            },
+            {
+              "id": "gl-block-89",
+              "kind": "if",
+              "test": "GameWindow.KeyDown(downKey)",
+              "actions": [
+                {
+                  "id": "gl-block-88",
+                  "kind": "setVariable",
+                  "target": "dy",
+                  "operation": "set",
+                  "value": "dy + 1.0"
+                }
+              ]
+            },
+            {
+              "id": "gl-block-91",
+              "kind": "if",
+              "test": "dx != 0.0",
+              "actions": [
+                {
+                  "id": "gl-block-90",
+                  "kind": "setVariable",
+                  "target": "facing",
+                  "operation": "set",
+                  "value": "\"side\""
+                }
+              ]
+            },
+            {
+              "id": "gl-block-93",
+              "kind": "if",
+              "test": "dy < 0.0",
+              "actions": [
+                {
+                  "id": "gl-block-92",
+                  "kind": "setVariable",
+                  "target": "facing",
+                  "operation": "set",
+                  "value": "\"north\""
+                }
+              ]
+            },
+            {
+              "id": "gl-block-95",
+              "kind": "if",
+              "test": "dy > 0.0",
+              "actions": [
+                {
+                  "id": "gl-block-94",
+                  "kind": "setVariable",
+                  "target": "facing",
+                  "operation": "set",
+                  "value": "\"south\""
+                }
+              ]
+            },
+            {
+              "id": "gl-block-96",
+              "kind": "setVariable",
+              "target": "point",
+              "operation": "set",
+              "value": "MovePlayer(\"Workshop\", point, dx, dy, deltaTime, definition)"
+            },
+            {
+              "id": "gl-block-97",
+              "kind": "invoke",
+              "target": "Actors.Sync",
+              "arguments": [
+                "world",
+                "player",
+                "Actors.Bounds(point.x, point.y, definition.halfWidth, definition.halfHeight)",
+                "facing"
+              ]
+            },
+            {
+              "id": "gl-block-98",
+              "kind": "setVariable",
+              "target": "focus",
+              "operation": "set",
+              "value": "WorkshopCameraFollow(cam, focus, point, cam.zoom, f64(Draw2D.ViewportWidth()), f64(Draw2D.ViewportHeight()), deltaTime)"
+            },
+            {
+              "id": "gl-block-99",
+              "kind": "local",
+              "name": "trigger",
+              "type": "Actors.TriggerEvent",
+              "initializer": "PressurePlate(point, definition, inside)"
+            },
+            {
+              "id": "gl-block-100",
+              "kind": "setVariable",
+              "target": "inside",
+              "operation": "set",
+              "value": "trigger.inside"
+            },
+            {
+              "id": "gl-block-103",
+              "kind": "if",
+              "test": "trigger.entered",
+              "actions": [
+                {
+                  "id": "gl-block-101",
+                  "kind": "setVariable",
+                  "target": "unlocked",
+                  "operation": "set",
+                  "value": "true"
+                },
+                {
+                  "id": "gl-block-102",
+                  "kind": "consolePrint",
+                  "argument": "\"Pressure plate engaged. Storage door unlocked.\""
+                }
+              ]
+            },
+            {
+              "id": "gl-block-107",
+              "kind": "if",
+              "test": "GameWindow.KeyPressed(doorKey)",
+              "actions": [
+                {
+                  "id": "gl-block-104",
+                  "kind": "local",
+                  "name": "target",
+                  "type": "Optional<WorkshopVisuals.RoomMarker>",
+                  "initializer": "UnlockedDestination(\"Workshop\", point, unlocked)"
+                },
+                {
+                  "id": "gl-block-106",
+                  "kind": "if",
+                  "test": "target.HasValue && target.Value.room == \"StorageRoom\"",
+                  "actions": [
+                    {
+                      "id": "gl-block-105",
+                      "kind": "goToScene",
+                      "target": "StorageRoom",
+                      "arguments": [
+                        "target.Value.id"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "gl-block-124",
+          "kind": "sceneDraw",
+          "actions": [
+            {
+              "id": "gl-block-123",
+              "kind": "if",
+              "test": "Draw2D.Begin(286994431)",
+              "actions": [
+                {
+                  "id": "gl-block-108",
+                  "kind": "invoke",
+                  "target": "Draw2D.Camera",
+                  "arguments": [
+                    "focus.x - f64(Draw2D.ViewportWidth()) / 2.0 / cam.zoom",
+                    "focus.y - f64(Draw2D.ViewportHeight()) / 2.0 / cam.zoom",
+                    "cam.zoom"
+                  ]
+                },
+                {
+                  "id": "gl-block-109",
+                  "kind": "invoke",
+                  "target": "PaintCourtyard",
+                  "arguments": [
+                    "atlas"
+                  ]
+                },
+                {
+                  "id": "gl-block-110",
+                  "kind": "invoke",
+                  "target": "PaintWalkway",
+                  "arguments": [
+                    "atlas"
+                  ]
+                },
+                {
+                  "id": "gl-block-111",
+                  "kind": "invoke",
+                  "target": "Draw2D.Rectangle",
+                  "arguments": [
+                    "plate.x - plate.halfWidth",
+                    "plate.y - plate.halfHeight",
+                    "plate.halfWidth * 2.0",
+                    "plate.halfHeight * 2.0",
+                    "3970116778"
+                  ]
+                },
+                {
+                  "id": "gl-block-112",
+                  "kind": "invoke",
+                  "target": "Draw2D.Sprite",
+                  "arguments": [
+                    "chest",
+                    "0.0",
+                    "0.0",
+                    "32.0",
+                    "32.0",
+                    "482.0",
+                    "208.0",
+                    "43.0",
+                    "43.0"
+                  ]
+                },
+                {
+                  "id": "gl-block-113",
+                  "kind": "local",
+                  "name": "doorColor",
+                  "type": "i64",
+                  "initializer": "3292938922"
+                },
+                {
+                  "id": "gl-block-115",
+                  "kind": "if",
+                  "test": "unlocked",
+                  "actions": [
+                    {
+                      "id": "gl-block-114",
+                      "kind": "setVariable",
+                      "target": "doorColor",
+                      "operation": "set",
+                      "value": "884504746"
+                    }
+                  ]
+                },
+                {
+                  "id": "gl-block-116",
+                  "kind": "invoke",
+                  "target": "Draw2D.Rectangle",
+                  "arguments": [
+                    "door.x - door.halfWidth",
+                    "door.y - door.halfHeight",
+                    "door.halfWidth * 2.0",
+                    "door.halfHeight * 2.0",
+                    "doorColor"
+                  ]
+                },
+                {
+                  "id": "gl-block-117",
+                  "kind": "invoke",
+                  "target": "PaintPlayer",
+                  "arguments": [
+                    "atlas",
+                    "point",
+                    "facing",
+                    "definition.size"
+                  ]
+                },
+                {
+                  "id": "gl-block-119",
+                  "kind": "if",
+                  "test": "Inspect.OverlayEnabled(\"collision\")",
+                  "actions": [
+                    {
+                      "id": "gl-block-118",
+                      "kind": "invoke",
+                      "target": "Draw2D.Rectangle",
+                      "arguments": [
+                        "player.bounds.x - player.bounds.halfWidth",
+                        "player.bounds.y - player.bounds.halfHeight",
+                        "player.bounds.halfWidth * 2.0",
+                        "player.bounds.halfHeight * 2.0",
+                        "3861460866"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "game-draw-pointer",
+                  "kind": "invoke",
+                  "target": "PaintWorkshopPointer",
+                  "arguments": []
+                },
+                {
+                  "id": "gl-block-120",
+                  "kind": "invoke",
+                  "target": "Draw2D.Present",
+                  "arguments": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "gl-block-127",
+          "kind": "sceneExit",
+          "actions": [
+            {
+              "id": "gl-block-125",
+              "kind": "invoke",
+              "target": "Actors.Despawn",
+              "arguments": [
+                "world",
+                "player"
+              ],
+              "destination": "removed",
+              "declareResult": true
+            },
+            {
+              "id": "gl-block-126",
+              "kind": "consolePrint",
+              "argument": "\"Left Workshop.\""
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

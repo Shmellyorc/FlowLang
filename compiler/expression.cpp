@@ -78,6 +78,7 @@ private:
 
     std::expected<Syntax, std::string> expression(int minimum)
     {
+        const auto start = position_;
         auto left = unary();
         if (!left)
             return left;
@@ -86,8 +87,10 @@ private:
             const auto op = std::ranges::find_if(operators, [&](const auto& item) {
                 return input.starts_with(item.text);
             });
-            if (op == std::end(operators) || op->precedence < minimum)
+            if (op == std::end(operators) || op->precedence < minimum) {
+                left->extent = source_.substr(start, position_ - start);
                 return left;
+            }
             if (++nodes_ > 512)
                 return fail("The expression is too complex");
             position_ += op->text.size();
@@ -120,6 +123,7 @@ private:
             result.children.push_back(std::move(*operand));
             return result;
         }
+        const auto start = position_;
         auto result = primary();
         if (!result)
             return result;
@@ -130,9 +134,12 @@ private:
                 auto field = name();
                 if (field.empty())
                     return fail("Expected a member name");
-                Syntax member{SyntaxKind::Member, std::string(field), {}};
+                Syntax member{SyntaxKind::Member, std::string(field), {}, field};
                 member.children.push_back(std::move(*result));
                 result = std::move(member);
+            } else if ((result->kind == SyntaxKind::Name || result->kind == SyntaxKind::Member) &&
+                       result->typeArguments.empty() && typeArguments(*result)) {
+                continue;
             } else if (take('[')) {
                 auto index = expression(1);
                 if (!index)
@@ -150,19 +157,59 @@ private:
                 call.children.push_back(std::move(*result));
                 if (!take(')')) {
                     do {
+                        const auto begin = position_;
+                        auto label = name();
+                        if (label.empty() || rest().starts_with("::") || !take(':')) {
+                            position_ = begin;
+                            label = {};
+                        }
                         auto argument = expression(1);
                         if (!argument)
                             return argument;
+                        argument->argumentName = label;
                         call.children.push_back(std::move(*argument));
                     } while (take(','));
                     if (!take(')'))
                         return fail("Expected a closing parenthesis");
                 }
+                call.token = source_.substr(start, position_ - start);
                 result = std::move(call);
             } else {
                 return result;
             }
         }
+    }
+
+    bool typeArguments(Syntax& result)
+    {
+        const auto input = rest();
+        const bool explicitMarker = input.starts_with("::<");
+        const std::size_t prefix = explicitMarker ? 2 : 0;
+        if (!input.substr(prefix).starts_with('<'))
+            return false;
+        int depth = 0;
+        for (std::size_t i = prefix; i < input.size(); ++i) {
+            if (input[i] == '<') {
+                if (++depth > 32)
+                    return false;
+            } else if (input[i] == '>' && --depth == 0) {
+                if (!explicitMarker && !trimType(input.substr(i + 1)).starts_with('('))
+                    return false;
+                const auto arguments = input.substr(prefix, i - prefix + 1);
+                const auto base = std::string(result.token) + std::string(arguments);
+                const auto parameters = typeApplication(base);
+                if (!parameters)
+                    return false;
+                for (const auto item : parameters->arguments)
+                    if (item.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.,<> \t\r\n") != item.npos)
+                        return false;
+                for (const auto item : parameters->arguments)
+                    result.typeArguments.push_back(arguments.substr(item.data() - base.data() - result.token.size(), item.size()));
+                position_ += i + 1;
+                return true;
+            }
+        }
+        return false;
     }
 
     std::expected<Syntax, std::string> primary()
@@ -199,41 +246,75 @@ private:
             position_ += length;
             return Syntax{decimal ? SyntaxKind::Decimal : SyntaxKind::Integer, std::string(input.substr(0, length)), {}};
         }
-        if (input.front() == '"' || input.front() == '\'') {
-            const char quote = input.front();
-            std::string result;
-            for (++position_; position_ < source_.size(); ++position_) {
-                const char ch = source_[position_];
-                if (ch == quote) {
-                    ++position_;
-                    return Syntax{quote == '"' ? SyntaxKind::String : SyntaxKind::Character, std::move(result), {}};
-                }
-                if (ch == '\n' || ch == '\r' || ch == '\0')
-                    return fail("Use an escape for control characters in a literal");
-                if (ch != '\\') {
-                    result += ch;
-                    continue;
-                }
-                if (++position_ == source_.size())
-                    break;
-                switch (source_[position_]) {
-                case '\\': result += '\\'; break;
-                case '"': result += '"'; break;
-                case '\'': result += '\''; break;
-                case '0': result += '\0'; break;
-                case 'n': result += '\n'; break;
-                case 'r': result += '\r'; break;
-                case 't': result += '\t'; break;
-                default: return fail("Unknown escape sequence");
-                }
-            }
-            return fail("Expected a closing quote");
-        }
+        if (input.starts_with("$\""))
+            return quoted('"', true);
+        if (input.front() == '"' || input.front() == '\'')
+            return quoted(input.front(), false);
         const auto identifier = name();
         if (!identifier.empty())
             return Syntax{identifier == "true" || identifier == "false" ? SyntaxKind::Boolean : SyntaxKind::Name,
-                          std::string(identifier), {}};
+                          std::string(identifier), {}, identifier};
         return fail("Expected a value, variable, or call");
+    }
+
+    std::expected<Syntax, std::string> quoted(char quote, bool interpolate)
+    {
+        const auto start = position_;
+        position_ += interpolate ? 2 : 1;
+        std::string text;
+        Syntax result{interpolate ? SyntaxKind::Interpolation : quote == '"' ? SyntaxKind::String :
+            SyntaxKind::Character, {}, {}};
+        const auto flush = [&] {
+            if (!text.empty()) {
+                result.children.push_back({SyntaxKind::String, std::move(text), {}});
+                text.clear();
+            }
+        };
+        while (position_ < source_.size()) {
+            const char ch = source_[position_++];
+            if (ch == quote) {
+                if (interpolate)
+                    flush();
+                else
+                    result.text = std::move(text);
+                result.token = source_.substr(start, position_ - start);
+                return result;
+            }
+            if (ch == '\n' || ch == '\r' || ch == '\0')
+                return fail("Use an escape for control characters in a literal");
+            if (interpolate && (ch == '{' || ch == '}')) {
+                if (position_ < source_.size() && source_[position_] == ch) {
+                    ++position_;
+                    text += ch;
+                    continue;
+                }
+                if (ch == '}')
+                    return fail("Use }} for a literal closing brace");
+                flush();
+                auto value = expression(1);
+                if (!value)
+                    return value;
+                if (!take('}'))
+                    return fail("Expected a closing interpolation brace");
+                result.children.push_back(std::move(*value));
+            } else if (ch == '\\') {
+                if (position_ == source_.size())
+                    break;
+                switch (source_[position_++]) {
+                case '\\': text += '\\'; break;
+                case '"': text += '"'; break;
+                case '\'': text += '\''; break;
+                case '0': text += '\0'; break;
+                case 'n': text += '\n'; break;
+                case 'r': text += '\r'; break;
+                case 't': text += '\t'; break;
+                default: return fail("Unknown escape sequence");
+                }
+            } else {
+                text += ch;
+            }
+        }
+        return fail("Expected a closing quote");
     }
 
     std::string_view source_;
@@ -297,6 +378,18 @@ bool isNumeric(ValueType type)
 bool Syntax::numericLiteral() const
 {
     return kind == SyntaxKind::Integer || kind == SyntaxKind::Decimal;
+}
+
+std::string syntaxName(const Syntax& expression)
+{
+    if (expression.kind == SyntaxKind::Name)
+        return expression.text;
+    if (expression.kind == SyntaxKind::Member) {
+        auto prefix = syntaxName(expression.children.front());
+        if (!prefix.empty())
+            return prefix + "." + expression.text;
+    }
+    return {};
 }
 
 bool validIdentifier(std::string_view name)

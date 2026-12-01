@@ -1,8 +1,10 @@
 #include "studio/window.h"
+#include "studio/localization.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QStyleFactory>
+#include <QSettings>
 
 int main(int argc, char* argv[])
 {
@@ -10,6 +12,9 @@ int main(int argc, char* argv[])
     QApplication::setOrganizationName("FlowLang");
     QApplication::setApplicationName("FlowLang Studio");
     QApplication::setStyle(QStyleFactory::create("Fusion"));
+    flow::studio::StudioTranslator translator(QSettings().value("appearance/language", "system").toString());
+    if (!translator.isEmpty())
+        app.installTranslator(&translator);
     QCommandLineParser options;
     options.addHelpOption();
     const QCommandLineOption checkStartup(QStringLiteral("check-startup"),

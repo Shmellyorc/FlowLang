@@ -1,0 +1,23 @@
+{
+  "id": "workshop-room-geometry",
+  "version": 3,
+  "format": "flowlang.types",
+  "blocks": [
+    {
+      "id": "room-point",
+      "kind": "valueStruct",
+      "name": "RoomPoint",
+      "fields": [
+        {
+          "name": "x",
+          "type": "f64"
+        },
+        {
+          "name": "y",
+          "type": "f64"
+        }
+      ],
+      "actions": []
+    }
+  ]
+}

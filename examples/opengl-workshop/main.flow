@@ -1,0 +1,134 @@
+{
+  "format": "flowlang.sheet",
+  "version": 3,
+  "id": "opengl-main.flow",
+  "blocks": [
+    {
+      "id": "atlas",
+      "kind": "global",
+      "name": "atlas",
+      "type": "i64",
+      "initializer": "0"
+    },
+    {
+      "id": "chest",
+      "kind": "global",
+      "name": "chest",
+      "type": "i64",
+      "initializer": "0"
+    },
+    {
+      "id": "game-clickY",
+      "kind": "global",
+      "name": "clickY",
+      "type": "f64",
+      "initializer": "-10.0"
+    },
+    {
+      "id": "game-clickX",
+      "kind": "global",
+      "name": "clickX",
+      "type": "f64",
+      "initializer": "-10.0"
+    },
+    {
+      "id": "gl-block-0",
+      "kind": "comment",
+      "text": "Open the game window, load registered PNGs, and start the first room."
+    },
+    {
+      "id": "game-start",
+      "kind": "applicationStart",
+      "actions": [
+        {
+          "id": "open-game-window",
+          "kind": "invoke",
+          "target": "GameWindow.Open",
+          "arguments": [],
+          "destination": "opened",
+          "declareResult": true
+        },
+        {
+          "id": "gl-block-11",
+          "kind": "if",
+          "test": "opened",
+          "actions": [
+            {
+              "id": "gl-block-2",
+              "kind": "defer",
+              "actions": [
+                {
+                  "id": "gl-block-1",
+                  "kind": "invoke",
+                  "target": "GameWindow.Close",
+                  "arguments": []
+                }
+              ]
+            },
+            {
+              "id": "gl-block-4",
+              "kind": "setVariable",
+              "target": "atlas",
+              "operation": "set",
+              "value": "Draw2D.LoadTexture(\"assets/workshop-atlas.png\", \"nearest\")"
+            },
+            {
+              "id": "gl-block-5",
+              "kind": "setVariable",
+              "target": "chest",
+              "operation": "set",
+              "value": "Draw2D.LoadTexture(\"assets/chest.png\", \"linear\")"
+            },
+            {
+              "id": "gl-block-7",
+              "kind": "if",
+              "test": "atlas == 0 || chest == 0",
+              "actions": [
+                {
+                  "id": "gl-block-6",
+                  "kind": "consolePrint",
+                  "argument": "GameWindow.Error()"
+                }
+              ]
+            },
+            {
+              "id": "gl-block-10",
+              "kind": "else",
+              "actions": [
+                {
+                  "id": "gl-block-8",
+                  "kind": "consolePrint",
+                  "argument": "$\"SDL3/{GameWindow.Renderer()} ready. Arrow keys move. Use the gold plate and D at the door.\""
+                },
+                {
+                  "kind": "consolePrint",
+                  "id": "report-window-startup",
+                  "argument": "$\"Startup mode: {GameWindow.Mode()}. Window system: {GameWindow.Backend()}.\""
+                },
+                {
+                  "id": "gl-block-9",
+                  "kind": "runScenes",
+                  "initial": "Workshop",
+                  "arguments": [
+                    "\"workshop-start\""
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "gl-block-13",
+          "kind": "else",
+          "actions": [
+            {
+              "id": "gl-block-12",
+              "kind": "consolePrint",
+              "argument": "GameWindow.Error()"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

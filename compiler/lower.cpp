@@ -1,5 +1,7 @@
 #include "compiler/lower.h"
+#include "document/standard.h"
 #include "runtime/console.h"
+#include "runtime/events.h"
 
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Intrinsics.h>
@@ -7,6 +9,9 @@
 #include <llvm/Passes/PassBuilder.h>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
 
 namespace flow {
 namespace {
@@ -19,10 +24,11 @@ public:
     {
     }
 
-    void build(llvm::StringRef entryName);
+    void build(llvm::StringRef entryName, std::string_view packName, std::string_view packKey, const GameWindowSettings* window);
 
 private:
     llvm::Type* nativeType(ValueType type);
+    void emitNativeRoutine(const Function& declaration, llvm::Function& function, bool packed);
     void debugEnter(std::size_t function);
     void debugPoint(std::size_t point);
     void debugLeave();
@@ -34,6 +40,8 @@ private:
     llvm::Value* arithmetic(Opcode op, ValueType type, llvm::Value* lhs, llvm::Value* rhs);
     llvm::Value* logical(const Operation& operation);
     llvm::Value* convert(llvm::Value* value, ValueType from, ValueType to);
+    llvm::Value* checkedConvert(llvm::Value* value, ValueType from, ValueType outcome);
+    llvm::Value* enumName(ValueType type, llvm::Value* value);
     llvm::Value* literal(llvm::StringRef text);
     llvm::Value* standardCall(const Operation& operation, ValueType type, const std::vector<llvm::Value*>& args);
     llvm::Value* collectionCount(llvm::Value* input);
@@ -48,6 +56,19 @@ private:
     void printValue(ValueType type, llvm::Value* value, int depth);
     void prepareLocals(const std::vector<ValueType>& types);
     void statements(const std::vector<Statement>& body);
+    void assertTest(const TestAssertion& assertion);
+    void cleanups(std::size_t depth);
+    void tickScene(const Statement& statement, const TickScene& tick);
+    void scenePhase(ScenePhase phase);
+    void startScenes(const CallScenes& call);
+    llvm::Value* sceneClock();
+    void advanceSceneTimers(const Function& scene, llvm::Value* elapsed);
+    void setSceneTimer(const SetSceneTimer& timer);
+    void deliverSceneResult(ValueType result);
+    void stageSceneArguments(std::size_t scene, const std::vector<Expression>& arguments);
+    void buildSceneDispatcher();
+    void dispatchEvent(const EventDispatch& event);
+    llvm::Function* eventCallback(std::size_t function);
     void loop(const Loop& loop, const std::vector<Statement>& body);
     void print(const Expression& expression);
     void roots(bool registerRoots);
@@ -60,9 +81,26 @@ private:
     std::vector<llvm::StructType*> layouts_;
     std::vector<llvm::GlobalVariable*> globals_;
     std::vector<llvm::Function*> functions_;
+    llvm::Function* runScenes_ = nullptr;
+    llvm::GlobalVariable* pendingScene_ = nullptr;
+    llvm::GlobalVariable* sceneDepth_ = nullptr;
+    llvm::GlobalVariable* pendingSceneResult_ = nullptr;
+    llvm::GlobalVariable* activeSceneResult_ = nullptr;
+    llvm::AllocaInst* sceneReturnValue_ = nullptr;
+    llvm::GlobalVariable* sceneArguments_ = nullptr;
+    llvm::GlobalVariable* scenePreviewUsed_ = nullptr;
+    std::vector<unsigned> sceneArgumentOffsets_;
+    std::size_t currentFunction_ = 0;
+    std::map<std::size_t, llvm::Function*> callbacks_;
     std::vector<llvm::AllocaInst*> locals_;
     const std::vector<ValueType>* localTypes_ = nullptr;
-    std::vector<std::pair<llvm::BasicBlock*, llvm::BasicBlock*>> loops_;
+    struct LoopExit {
+        llvm::BasicBlock* advance;
+        llvm::BasicBlock* next;
+        std::size_t cleanupDepth;
+    };
+    std::vector<LoopExit> loops_;
+    std::vector<std::vector<const std::vector<Statement>*>> cleanups_;
 };
 
 llvm::Type* Emitter::nativeType(ValueType type)
@@ -92,14 +130,16 @@ llvm::BasicBlock* Emitter::block(const char* name)
 
 void Emitter::debugEnter(std::size_t function)
 {
-    if (program_.profile || !program_.debugPoints.empty())
+    if (program_.profile || !program_.debugPoints.empty() ||
+        (program_.inspectScenes && function < program_.functions.size() && !program_.functions[function].scene.empty()))
         builder_.CreateCall(module_.getOrInsertFunction("flow_debug_enter", builder_.getVoidTy(),
             builder_.getInt64Ty()), {builder_.getInt64(function)});
 }
 
 void Emitter::debugLeave()
 {
-    if (program_.profile || !program_.debugPoints.empty())
+    if (program_.profile || !program_.debugPoints.empty() ||
+        (program_.inspectScenes && currentFunction_ < program_.functions.size() && !program_.functions[currentFunction_].scene.empty()))
         builder_.CreateCall(module_.getOrInsertFunction("flow_debug_leave", builder_.getVoidTy()));
 }
 
@@ -119,6 +159,24 @@ void Emitter::debugPoint(std::size_t point)
             const auto& binding = bindings[i];
             const auto type = binding.address.type;
             auto* destination = builder_.CreateInBoundsGEP(slots, snapshot, {builder_.getInt32(0), builder_.getInt32(i)});
+            llvm::BasicBlock* gathered = nullptr;
+            if (!binding.guards.empty()) {
+                auto* missing = block("debug.missing");
+                gathered = block("debug.gathered");
+                for (const auto& [guard, expected] : binding.guards) {
+                    auto* bound = block("debug.bound");
+                    auto* actual = builder_.CreateLoad(builder_.getInt1Ty(), address(guard));
+                    builder_.CreateCondBr(expected ? actual : builder_.CreateNot(actual), bound, missing);
+                    builder_.SetInsertPoint(bound);
+                }
+                const auto insertion = builder_.saveIP();
+                builder_.SetInsertPoint(missing);
+                builder_.CreateStore(builder_.getInt64(0), builder_.CreateStructGEP(slot, destination, 0));
+                builder_.CreateStore(llvm::ConstantPointerNull::get(pointer), builder_.CreateStructGEP(slot, destination, 1));
+                builder_.CreateStore(builder_.getInt64(-1), builder_.CreateStructGEP(slot, destination, 2));
+                builder_.CreateBr(gathered);
+                builder_.restoreIP(insertion);
+            }
             llvm::Value* bits = builder_.getInt64(0);
             llvm::Value* data = llvm::ConstantPointerNull::get(pointer);
             llvm::Value* length = builder_.getInt64(0);
@@ -142,10 +200,16 @@ void Emitter::debugPoint(std::size_t point)
             builder_.CreateStore(bits, builder_.CreateStructGEP(slot, destination, 0));
             builder_.CreateStore(data, builder_.CreateStructGEP(slot, destination, 1));
             builder_.CreateStore(length, builder_.CreateStructGEP(slot, destination, 2));
+            if (gathered) {
+                builder_.CreateBr(gathered);
+                builder_.SetInsertPoint(gathered);
+            }
         }
     }
-    builder_.CreateCall(module_.getOrInsertFunction("flow_debug_point", builder_.getVoidTy(), integer, pointer),
-        {builder_.getInt64(point), snapshot});
+    auto* pending = pendingScene_ ? builder_.CreateLoad(builder_.getInt32Ty(), pendingScene_) :
+        static_cast<llvm::Value*>(builder_.getInt32(noSceneRequest));
+    builder_.CreateCall(module_.getOrInsertFunction("flow_debug_point", builder_.getVoidTy(), integer, pointer,
+        builder_.getInt32Ty()), {builder_.getInt64(point), snapshot, pending});
 }
 
 llvm::Value* Emitter::source(Variable variable)
@@ -267,6 +331,57 @@ llvm::Value* Emitter::convert(llvm::Value* value, ValueType from, ValueType to)
     return builder_.CreateIntCast(value, target, !isUnsigned(from));
 }
 
+llvm::Value* Emitter::checkedConvert(llvm::Value* value, ValueType from, ValueType outcome)
+{
+    const auto to = program_.records[outcome.index].fields[1];
+    auto* target = nativeType(to);
+    llvm::Value* ok = builder_.getTrue();
+    llvm::Value* result;
+    if (isFloat(from) && !isFloat(to)) {
+        const int magnitude = integerBits(to) - !isUnsigned(to);
+        const double limit = std::ldexp(1.0, magnitude);
+        const double minimum = isUnsigned(to) ? 0.0 : -limit;
+        const auto bound = [&](double number) { return llvm::ConstantFP::get(value->getType(), number); };
+        auto* inRange = builder_.CreateAnd(builder_.CreateFCmpOGE(value, bound(minimum)),
+            builder_.CreateFCmpOLT(value, bound(limit)));
+        // LLVM conversions require in-range operands even when the result is discarded.
+        auto* safe = builder_.CreateSelect(inRange, value, bound(0));
+        result = isUnsigned(to) ? builder_.CreateFPToUI(safe, target) : builder_.CreateFPToSI(safe, target);
+        ok = builder_.CreateAnd(inRange, builder_.CreateFCmpOEQ(safe, convert(result, to, from)));
+    } else if (isFloat(from)) {
+        const double max = from == Type::F32 || to == Type::F32 ?
+            std::numeric_limits<float>::max() : std::numeric_limits<double>::max();
+        const auto bound = [&](double number) { return llvm::ConstantFP::get(value->getType(), number); };
+        ok = builder_.CreateAnd(builder_.CreateFCmpOGE(value, bound(-max)), builder_.CreateFCmpOLE(value, bound(max)));
+        result = convert(builder_.CreateSelect(ok, value, bound(0)), from, to);
+    } else {
+        if (!isFloat(to)) {
+            const auto bits = integerBits(to);
+            auto* wide = builder_.CreateIntCast(value, builder_.getInt128Ty(), !isUnsigned(from));
+            const auto low = isUnsigned(to) ? llvm::APInt(128, 0) : llvm::APInt::getSignedMinValue(bits).sext(128);
+            const auto high = isUnsigned(to) ? llvm::APInt::getMaxValue(bits).zext(128) :
+                llvm::APInt::getSignedMaxValue(bits).sext(128);
+            ok = builder_.CreateAnd(builder_.CreateICmpSGE(wide, llvm::ConstantInt::get(context_, low)),
+                builder_.CreateICmpSLE(wide, llvm::ConstantInt::get(context_, high)));
+        }
+        result = convert(value, from, to);
+    }
+    auto* wrapped = builder_.CreateInsertValue(llvm::Constant::getNullValue(layouts_[outcome.index]), ok, 0);
+    return builder_.CreateInsertValue(wrapped,
+        builder_.CreateSelect(ok, result, llvm::Constant::getNullValue(target)), 1);
+}
+
+llvm::Value* Emitter::enumName(ValueType type, llvm::Value* value)
+{
+    const auto& declaration = program_.enums[type.index];
+    llvm::Value* name = literal(declaration.name);
+    for (std::size_t index = 0; index < declaration.members.size(); ++index) {
+        name = builder_.CreateSelect(builder_.CreateICmpEQ(value, builder_.getInt64(declaration.values[index])),
+            literal(declaration.name + "." + declaration.members[index]), name);
+    }
+    return name;
+}
+
 llvm::Value* Emitter::literal(llvm::StringRef text)
 {
     auto* bytes = builder_.CreateGlobalString(text, "literal");
@@ -278,7 +393,8 @@ llvm::Value* Emitter::standardCall(const Operation& operation, ValueType type, c
     auto* integer = builder_.getInt64Ty();
     auto* pointer = builder_.getPtrTy();
     auto* slot = llvm::StructType::get(context_, {integer, pointer, integer});
-    auto* slots = llvm::ArrayType::get(slot, 3);
+    const bool game = isGameBuiltin(operation.index);
+    auto* slots = llvm::ArrayType::get(slot, game ? std::max<std::size_t>(args.size(), 1) : 3);
     auto& entry = builder_.GetInsertBlock()->getParent()->getEntryBlock();
     llvm::IRBuilder<> allocation(&entry, entry.begin());
     auto* input = allocation.CreateAlloca(slots);
@@ -287,7 +403,7 @@ llvm::Value* Emitter::standardCall(const Operation& operation, ValueType type, c
     for (std::size_t i = 0; i < args.size(); ++i) {
         auto* destination = builder_.CreateInBoundsGEP(slots, input, {builder_.getInt32(0), builder_.getInt32(i)});
         auto* value = args[i];
-        if (operation.operands[i].type == Type::String) {
+        if (value->getType() == string_) {
             builder_.CreateStore(builder_.CreateExtractValue(value, 0), builder_.CreateStructGEP(slot, destination, 1));
             builder_.CreateStore(builder_.CreateExtractValue(value, 1), builder_.CreateStructGEP(slot, destination, 2));
         } else if (value->getType()->isPointerTy()) {
@@ -298,8 +414,12 @@ llvm::Value* Emitter::standardCall(const Operation& operation, ValueType type, c
             builder_.CreateStore(bits, builder_.CreateStructGEP(slot, destination, 0));
         }
     }
-    builder_.CreateCall(module_.getOrInsertFunction("flow_standard_call", builder_.getVoidTy(),
+    if (program_.profile)
+        debugEnter(program_.functions.size() + 1 + operation.index);
+    builder_.CreateCall(module_.getOrInsertFunction(game ? "flow_game_call" : "flow_standard_call", builder_.getVoidTy(),
         builder_.getInt32Ty(), pointer, pointer), {builder_.getInt32(operation.index), input, output});
+    if (program_.profile)
+        debugLeave();
     if (type == Type::Void)
         return nullptr;
     const auto stringOutput = [&]() {
@@ -443,7 +563,7 @@ void Emitter::rangeLoop(const RangeLoop& range, const std::vector<Statement>& bo
     builder_.CreateCondBr(within, enter, next);
 
     builder_.SetInsertPoint(enter);
-    loops_.emplace_back(advance, next);
+    loops_.push_back({advance, next, cleanups_.size()});
     statements(body);
     loops_.pop_back();
     if (!builder_.GetInsertBlock()->hasTerminator())
@@ -490,15 +610,15 @@ void Emitter::collectionLoop(const CollectionLoop& loop, const std::vector<State
         }
         builder_.CreateStore(key, source(*loop.index));
     }
-    loops_.emplace_back(advance, next);
+    loops_.push_back({advance, next, cleanups_.size()});
     statements(body);
     loops_.pop_back();
     if (!builder_.GetInsertBlock()->hasTerminator())
         builder_.CreateBr(advance);
     builder_.SetInsertPoint(advance);
-    index->addIncoming(builder_.CreateAdd(index, builder_.getInt64(1)), advance);
     if (loop.recheck)
         debugPoint(*loop.recheck);
+    index->addIncoming(builder_.CreateAdd(index, builder_.getInt64(1)), builder_.GetInsertBlock());
     builder_.CreateBr(header);
     builder_.SetInsertPoint(next);
 }
@@ -542,6 +662,12 @@ llvm::Value* Emitter::emit(const Expression& expression)
     std::vector<llvm::Value*> values;
     for (const auto& operand : operation.operands)
         values.push_back(emit(operand));
+    if (!operation.argumentSlots.empty()) {
+        auto supplied = std::move(values);
+        values.resize(supplied.size());
+        for (std::size_t i = 0; i < supplied.size(); ++i)
+            values[operation.argumentSlots[i]] = supplied[i];
+    }
     if (op == Opcode::Outcome) {
         llvm::Value* result = llvm::Constant::getNullValue(layouts_[type.index]);
         const auto field = unsigned(operation.index);
@@ -571,6 +697,30 @@ llvm::Value* Emitter::emit(const Expression& expression)
     if (op == Opcode::CollectionCreate)
         return collectionCreate(program_.collections[type.index], values);
     const auto operandType = operation.operands[0].type;
+    if (op == Opcode::CheckedConvert)
+        return checkedConvert(values[0], operandType, type);
+    if (op == Opcode::EnumName)
+        return enumName(operandType, values[0]);
+    if (op == Opcode::EnumParse) {
+        const auto& declared = program_.enums[operation.index];
+        auto* layout = layouts_[type.index];
+        auto* merge = block("enum.parsed");
+        auto* result = llvm::PHINode::Create(layout, declared.members.size() + 1, "enum.parse", merge);
+        for (std::size_t index = 0; index < declared.members.size(); ++index) {
+            auto* next = block("enum.next");
+            auto* match = compare(Opcode::Equal, Type::String, values[0], literal(declared.members[index]));
+            llvm::Value* parsed = llvm::Constant::getNullValue(layout);
+            parsed = builder_.CreateInsertValue(parsed, builder_.getTrue(), 0);
+            parsed = builder_.CreateInsertValue(parsed, builder_.getInt64(declared.values[index]), 1);
+            result->addIncoming(parsed, builder_.GetInsertBlock());
+            builder_.CreateCondBr(match, merge, next);
+            builder_.SetInsertPoint(next);
+        }
+        result->addIncoming(llvm::Constant::getNullValue(layout), builder_.GetInsertBlock());
+        builder_.CreateBr(merge);
+        builder_.SetInsertPoint(merge);
+        return result;
+    }
     if (op == Opcode::CollectionIndex) {
         const bool dictionary = program_.collections[operandType.index].kind == CollectionKind::Dictionary;
         auto* address = dictionary ? collectionLookup(values[0], values[1], false) : collectionAt(values[0], values[1]);
@@ -709,13 +859,7 @@ void Emitter::printValue(ValueType type, llvm::Value* value, int depth)
     } else if (type == Type::Json) {
         consolePart(FLOW_CONSOLE_JSON, nullptr, value, nullptr);
     } else if (type.isEnum()) {
-        const auto& declaration = program_.enums[type.index];
-        llvm::Value* name = literal(declaration.name + "." + declaration.members.front());
-        for (std::size_t index = 1; index < declaration.members.size(); ++index) {
-            name = builder_.CreateSelect(builder_.CreateICmpEQ(value, builder_.getInt64(index)),
-                literal(declaration.name + "." + declaration.members[index]), name);
-        }
-        consoleText(name, depth != 0);
+        consoleText(enumName(type, value), depth != 0);
     } else if (isFloat(type)) {
         auto* bits = builder_.CreateBitCast(builder_.CreateFPCast(value, builder_.getDoubleTy()), builder_.getInt64Ty());
         consolePart(FLOW_CONSOLE_REAL, bits, nullptr, builder_.getInt64(type == Type::F32 ? 9 : 17));
@@ -736,6 +880,60 @@ void Emitter::print(const Expression& expression)
     consoleText(literal("\n"));
 }
 
+void Emitter::assertTest(const TestAssertion& assertion)
+{
+    using enum AssertionKind;
+    const auto type = assertion.actual.type;
+    auto* actual = emit(assertion.actual);
+    auto* expected = assertion.expected ? emit(*assertion.expected) : nullptr;
+    llvm::Value* tolerance = nullptr;
+    llvm::Value* success = actual;
+    const char* label = "";
+    if (assertion.kind == Equal) {
+        success = compare(Opcode::Equal, type, actual, expected);
+    } else if (assertion.kind == Near) {
+        tolerance = emit(*assertion.tolerance);
+        auto* difference = builder_.CreateFAbs(builder_.CreateFSub(actual, expected));
+        success = builder_.CreateFCmpOLE(difference, tolerance);
+    } else if (assertion.kind == False) {
+        success = builder_.CreateNot(actual);
+        label = "false";
+    } else if (assertion.kind == True) {
+        label = "true";
+    } else {
+        success = builder_.CreateExtractValue(actual, 0);
+        if (assertion.kind == IsNone || assertion.kind == IsErr)
+            success = builder_.CreateNot(success);
+        label = assertion.kind == HasValue ? "Some(…)" : assertion.kind == IsNone ? "None" :
+            assertion.kind == IsOk ? "Ok(…)" : "Err(…)";
+    }
+    auto* failed = block("assertion.failed");
+    auto* passed = block("assertion.passed");
+    builder_.CreateCondBr(success, passed, failed);
+    builder_.SetInsertPoint(failed);
+    const auto notify = [&](int phase) {
+        builder_.CreateCall(module_.getOrInsertFunction("flow_test_assertion", builder_.getVoidTy(),
+            builder_.getInt64Ty(), builder_.getInt32Ty()), {builder_.getInt64(assertion.index), builder_.getInt32(phase)});
+    };
+    notify(0);
+    printValue(type, actual, 1);
+    notify(1);
+    if (expected)
+        printValue(type, expected, 1);
+    else
+        consoleText(literal(label));
+    if (tolerance) {
+        consoleText(literal(" ± "));
+        printValue(type, tolerance, 1);
+    }
+    notify(2);
+    cleanups(0);
+    debugLeave();
+    roots(false);
+    builder_.CreateRet(builder_.getInt32(1));
+    builder_.SetInsertPoint(passed);
+}
+
 void Emitter::loop(const Loop& loop, const std::vector<Statement>& body)
 {
     auto* header = block("loop.test");
@@ -754,7 +952,7 @@ void Emitter::loop(const Loop& loop, const std::vector<Statement>& body)
         : emit(loop.testOrCount);
     builder_.CreateCondBr(check, enter, next);
     builder_.SetInsertPoint(enter);
-    loops_.emplace_back(advance, next);
+    loops_.push_back({advance, next, cleanups_.size()});
     statements(body);
     loops_.pop_back();
     if (!builder_.GetInsertBlock()->hasTerminator())
@@ -773,14 +971,279 @@ void Emitter::loop(const Loop& loop, const std::vector<Statement>& body)
     builder_.SetInsertPoint(next);
 }
 
+llvm::Function* Emitter::eventCallback(std::size_t function)
+{
+    if (const auto existing = callbacks_.find(function); existing != callbacks_.end())
+        return existing->second;
+
+    auto* pointer = builder_.getPtrTy();
+    auto* signature = llvm::FunctionType::get(builder_.getVoidTy(), {pointer}, false);
+    auto* wrapper = llvm::Function::Create(signature, llvm::Function::InternalLinkage, "event.handler", module_);
+    callbacks_.emplace(function, wrapper);
+    llvm::IRBuilder<> callback(llvm::BasicBlock::Create(context_, "entry", wrapper));
+    const auto& parameters = program_.functions[function].parameters;
+    if (parameters.empty()) {
+        callback.CreateCall(functions_[function]);
+    } else {
+        auto* payload = callback.CreateLoad(nativeType(parameters.front()), wrapper->getArg(0));
+        callback.CreateCall(functions_[function], {payload});
+    }
+    callback.CreateRetVoid();
+    return wrapper;
+}
+
+void Emitter::dispatchEvent(const EventDispatch& event)
+{
+    auto* pointer = builder_.getPtrTy();
+    auto* integer = builder_.getInt64Ty();
+    auto* null = llvm::ConstantPointerNull::get(pointer);
+    const bool named = event.key.type == Type::String;
+    auto* key = emit(event.key);
+    llvm::Value* payload = null;
+    if (event.payload) {
+        auto& entry = builder_.GetInsertBlock()->getParent()->getEntryBlock();
+        llvm::IRBuilder<> allocation(&entry, entry.begin());
+        payload = allocation.CreateAlloca(nativeType(event.payload->type));
+        builder_.CreateStore(emit(*event.payload), payload);
+    }
+    const int operation = event.operation == EventOperation::Subscribe ? FLOW_EVENT_SUBSCRIBE :
+        event.operation == EventOperation::Unsubscribe ? FLOW_EVENT_UNSUBSCRIBE : FLOW_EVENT_EMIT;
+    builder_.CreateCall(module_.getOrInsertFunction("flow_event_dispatch", builder_.getVoidTy(),
+        builder_.getInt32Ty(), integer, integer, pointer, integer, integer, pointer, pointer),
+        {builder_.getInt32(operation), builder_.getInt64(named ? 0 : event.key.type.index + 1),
+            named ? builder_.getInt64(0) : key, named ? builder_.CreateExtractValue(key, 0) : null,
+            named ? builder_.CreateExtractValue(key, 1) : builder_.getInt64(0),
+            builder_.getInt64(event.signature),
+            event.function ? static_cast<llvm::Value*>(eventCallback(*event.function)) : null, payload});
+}
+
+void Emitter::cleanups(std::size_t depth)
+{
+    for (std::size_t scope = cleanups_.size(); scope > depth; --scope)
+        for (std::size_t registration = cleanups_[scope - 1].size(); registration > 0; --registration)
+            statements(*cleanups_[scope - 1][registration - 1]);
+}
+
+void Emitter::scenePhase(ScenePhase phase)
+{
+    if (!program_.debugPoints.empty() || program_.inspectScenes)
+        builder_.CreateCall(module_.getOrInsertFunction("flow_debug_scene_phase", builder_.getVoidTy(),
+            builder_.getInt32Ty()), {builder_.getInt32(static_cast<unsigned>(phase))});
+}
+
+void Emitter::stageSceneArguments(std::size_t scene, const std::vector<Expression>& arguments)
+{
+    if (arguments.empty())
+        return;
+    auto* layout = sceneArguments_->getValueType();
+    for (unsigned i = 0; i < arguments.size(); ++i) {
+        auto* value = emit(arguments[i]);
+        builder_.CreateStore(value, builder_.CreateStructGEP(layout, sceneArguments_, sceneArgumentOffsets_[scene] + i));
+    }
+}
+
+void Emitter::startScenes(const CallScenes& call)
+{
+    const auto dispatch = [&](const CallScenes& destination) {
+        stageSceneArguments(destination.scene, destination.arguments);
+        if (sceneDepth_)
+            builder_.CreateStore(builder_.getInt32(1), sceneDepth_);
+        builder_.CreateCall(runScenes_, {builder_.getInt32(static_cast<std::uint32_t>(destination.scene)),
+            llvm::ConstantPointerNull::get(builder_.getPtrTy())});
+        builder_.CreateStore(builder_.getInt32(noSceneRequest), pendingScene_);
+    };
+    if (!program_.scenePreview) {
+        dispatch(call);
+        return;
+    }
+    auto* normal = block("scene.start");
+    auto* preview = block("scene.preview");
+    auto* done = block("scene.finished");
+    builder_.CreateCondBr(builder_.CreateLoad(builder_.getInt1Ty(), scenePreviewUsed_), normal, preview);
+    builder_.SetInsertPoint(normal);
+    dispatch(call);
+    builder_.CreateBr(done);
+    builder_.SetInsertPoint(preview);
+    builder_.CreateStore(builder_.getTrue(), scenePreviewUsed_);
+    dispatch(*program_.scenePreview);
+    builder_.CreateBr(done);
+    builder_.SetInsertPoint(done);
+}
+
+llvm::Value* Emitter::sceneClock()
+{
+    return builder_.CreateCall(module_.getOrInsertFunction("flow_scene_clock", builder_.getDoubleTy()));
+}
+
+void Emitter::setSceneTimer(const SetSceneTimer& timer)
+{
+    auto* layout = nativeType(timer.target.type);
+    llvm::Value* state = llvm::Constant::getNullValue(layout);
+    if (timer.seconds) {
+        auto* duration = emit(*timer.seconds);
+        auto* zero = llvm::ConstantFP::get(builder_.getDoubleTy(), 0);
+        auto* positive = builder_.CreateFCmpOGT(duration, zero);
+        auto* finite = builder_.CreateFCmpOLT(duration, llvm::ConstantFP::getInfinity(builder_.getDoubleTy()));
+        duration = builder_.CreateSelect(builder_.CreateAnd(positive, finite), duration, zero);
+        state = builder_.CreateInsertValue(state, duration, 0);
+        if (timer.repeat)
+            state = builder_.CreateInsertValue(state, duration, 1);
+    }
+    builder_.CreateStore(state, address(timer.target));
+}
+
+void Emitter::advanceSceneTimers(const Function& scene, llvm::Value* elapsed)
+{
+    auto* zero = llvm::ConstantFP::get(builder_.getDoubleTy(), 0);
+    for (const auto& timer : scene.sceneTimers) {
+        auto* slot = address(timer);
+        auto* state = builder_.CreateLoad(nativeType(timer.type), slot);
+        auto* remaining = builder_.CreateExtractValue(state, 0);
+        auto* period = builder_.CreateExtractValue(state, 1);
+        auto* expired = builder_.CreateAnd(builder_.CreateFCmpOGT(remaining, zero), builder_.CreateFCmpOGE(elapsed, remaining));
+        auto* repeat = builder_.CreateAnd(expired, builder_.CreateFCmpOGT(period, zero));
+        auto* delay = builder_.CreateFSub(remaining, elapsed);
+        auto* positive = builder_.CreateSelect(builder_.CreateFCmpOGT(delay, zero), delay, zero);
+        // Repeating timers keep their cadence and fire at most once per update.
+        auto* divisor = builder_.CreateSelect(repeat, period, llvm::ConstantFP::get(builder_.getDoubleTy(), 1));
+        auto* nextPeriod = builder_.CreateFSub(divisor, builder_.CreateFRem(builder_.CreateFNeg(delay), divisor));
+        auto* next = builder_.CreateSelect(repeat, nextPeriod, positive);
+        auto* updated = builder_.CreateInsertValue(state, next, 0);
+        updated = builder_.CreateInsertValue(updated, expired, 2);
+        builder_.CreateStore(updated, slot);
+    }
+}
+
+void Emitter::deliverSceneResult(ValueType result)
+{
+    auto* destination = builder_.CreateLoad(builder_.getPtrTy(), activeSceneResult_);
+    auto* deliver = block("scene.result");
+    auto* finished = block("scene.return");
+    builder_.CreateCondBr(builder_.CreateIsNotNull(destination), deliver, finished);
+    builder_.SetInsertPoint(deliver);
+    builder_.CreateStore(builder_.CreateLoad(nativeType(result), sceneReturnValue_), destination);
+    builder_.CreateBr(finished);
+    builder_.SetInsertPoint(finished);
+}
+
+void Emitter::tickScene(const Statement& statement, const TickScene& tick)
+{
+    const auto& scene = program_.functions[currentFunction_];
+    auto* doubleType = builder_.getDoubleTy();
+    auto& entry = builder_.GetInsertBlock()->getParent()->getEntryBlock();
+    llvm::IRBuilder<> allocation(&entry, entry.begin());
+    auto* previousFrame = allocation.CreateAlloca(doubleType);
+    builder_.CreateStore(sceneClock(), previousFrame);
+    auto* check = block("scene.check");
+    auto* update = block("scene.update");
+    auto* exit = block("scene.exit");
+    const auto profilePhase = [&](ScenePhase phase, const std::vector<Statement>& body) {
+        scenePhase(phase);
+        if (program_.profile) {
+            const auto scene = std::ranges::find(program_.sceneFunctions, currentFunction_) - program_.sceneFunctions.begin();
+            debugEnter(program_.functions.size() + 1 + FLOW_BUILTIN_COUNT + 2 * scene + (phase == ScenePhase::Draw));
+        }
+        statements(body);
+        if (program_.profile)
+            debugLeave();
+    };
+    builder_.CreateBr(check);
+    builder_.SetInsertPoint(check);
+    auto* pending = builder_.CreateLoad(builder_.getInt32Ty(), pendingScene_);
+    auto* transition = sceneDepth_ ? block("scene.transition") : exit;
+    builder_.CreateCondBr(builder_.CreateICmpEQ(pending, builder_.getInt32(noSceneRequest)), update, transition);
+    builder_.SetInsertPoint(update);
+    auto* now = sceneClock();
+    auto* elapsed = builder_.CreateFSub(now, builder_.CreateLoad(doubleType, previousFrame));
+    builder_.CreateStore(now, previousFrame);
+    builder_.CreateStore(elapsed, source(*scene.sceneDeltaTime));
+    advanceSceneTimers(scene, elapsed);
+    profilePhase(ScenePhase::Update, statement.children);
+    if (!program_.functions[currentFunction_].sceneDraw.blockId.empty())
+        profilePhase(ScenePhase::Draw, tick.draw);
+    builder_.CreateBr(check);
+    if (sceneDepth_) {
+        // A nested dispatch leaves this scene's locals and deferred actions live.
+        auto* type = builder_.getInt32Ty();
+        auto* push = block("scene.push");
+        auto* suspend = block("scene.suspend");
+        auto* limit = block("scene.limit");
+        auto* resume = block("scene.resume");
+        builder_.SetInsertPoint(transition);
+        builder_.CreateCondBr(builder_.CreateICmpSGE(pending, builder_.getInt32(pushSceneOffset)), push, exit);
+        builder_.SetInsertPoint(push);
+        auto* depth = builder_.CreateLoad(type, sceneDepth_);
+        builder_.CreateCondBr(builder_.CreateICmpULT(depth, builder_.getInt32(sceneStackLimit)), suspend, limit);
+        builder_.SetInsertPoint(limit);
+        builder_.CreateCall(module_.getOrInsertFunction("flow_scene_stack_limit", builder_.getVoidTy(), type),
+            {builder_.getInt32(sceneStackLimit)});
+        if (sceneArguments_)
+            builder_.CreateStore(llvm::Constant::getNullValue(sceneArguments_->getValueType()), sceneArguments_);
+        builder_.CreateStore(builder_.getInt32(stopSceneStack), pendingScene_);
+        builder_.CreateBr(exit);
+        builder_.SetInsertPoint(suspend);
+        scenePhase(ScenePhase::Suspend);
+        statements(tick.suspend);
+        builder_.CreateStore(builder_.CreateAdd(depth, builder_.getInt32(1)), sceneDepth_);
+        llvm::Value* result = pendingSceneResult_ ? builder_.CreateLoad(builder_.getPtrTy(), pendingSceneResult_) :
+            static_cast<llvm::Value*>(llvm::ConstantPointerNull::get(builder_.getPtrTy()));
+        builder_.CreateCall(runScenes_, {builder_.CreateSub(pending, builder_.getInt32(pushSceneOffset)), result});
+        builder_.CreateStore(depth, sceneDepth_);
+        auto* closed = builder_.CreateLoad(type, pendingScene_);
+        builder_.CreateCondBr(builder_.CreateICmpEQ(closed, builder_.getInt32(popScene)), resume, exit);
+        builder_.SetInsertPoint(resume);
+        builder_.CreateStore(builder_.getInt32(noSceneRequest), pendingScene_);
+        builder_.CreateStore(llvm::ConstantFP::get(doubleType, 0), source(*scene.sceneDeltaTime));
+        scenePhase(ScenePhase::Resume);
+        statements(tick.resume);
+        builder_.CreateStore(sceneClock(), previousFrame);
+        builder_.CreateBr(check);
+    }
+    builder_.SetInsertPoint(exit);
+    scenePhase(ScenePhase::Exit);
+    statements(statement.otherwise);
+}
+
 void Emitter::statements(const std::vector<Statement>& body)
 {
+    const auto scope = cleanups_.size();
+    cleanups_.emplace_back();
     for (const auto& statement : body) {
         if (builder_.GetInsertBlock()->hasTerminator())
-            return;
+            break;
         if (statement.debugPoint)
             debugPoint(*statement.debugPoint);
-        if (const auto* output = std::get_if<Expression>(&statement.content)) {
+        if (std::holds_alternative<Defer>(statement.content)) {
+            cleanups_.back().push_back(&statement.children);
+        } else if (const auto* scenes = std::get_if<CallScenes>(&statement.content)) {
+            startScenes(*scenes);
+        } else if (const auto* change = std::get_if<ChangeScene>(&statement.content)) {
+            auto* previous = builder_.CreateLoad(builder_.getInt32Ty(), pendingScene_);
+            auto* target = builder_.getInt32(change->request);
+            auto* queue = block("scene.queue");
+            auto* resume = block("scene.resume");
+            builder_.CreateCondBr(builder_.CreateICmpEQ(previous, builder_.getInt32(noSceneRequest)), queue, resume);
+            builder_.SetInsertPoint(queue);
+            if (change->request >= 0)
+                stageSceneArguments(static_cast<std::size_t>(change->request % pushSceneOffset), change->arguments);
+            if (pendingSceneResult_ && change->request >= pushSceneOffset) {
+                llvm::Value* destination = llvm::ConstantPointerNull::get(builder_.getPtrTy());
+                if (change->destination) {
+                    destination = address(*change->destination);
+                    builder_.CreateStore(llvm::Constant::getNullValue(nativeType(change->destination->type)), destination);
+                }
+                builder_.CreateStore(destination, pendingSceneResult_);
+            }
+            if (change->returned)
+                builder_.CreateStore(emit(*change->returned), sceneReturnValue_);
+            builder_.CreateStore(target, pendingScene_);
+            builder_.CreateBr(resume);
+            builder_.SetInsertPoint(resume);
+        } else if (const auto* timer = std::get_if<SetSceneTimer>(&statement.content)) {
+            setSceneTimer(*timer);
+        } else if (const auto* tick = std::get_if<TickScene>(&statement.content)) {
+            tickScene(statement, *tick);
+        } else if (const auto* output = std::get_if<Expression>(&statement.content)) {
             print(*output);
         } else if (const auto* store = std::get_if<Store>(&statement.content)) {
             auto* target = address(store->target);
@@ -816,20 +1279,104 @@ void Emitter::statements(const std::vector<Statement>& body)
         } else if (const auto* each = std::get_if<CollectionLoop>(&statement.content)) {
             collectionLoop(*each, statement.children);
         } else if (const auto* control = std::get_if<LoopControl>(&statement.content)) {
-            builder_.CreateBr(*control == LoopControl::Continue ? loops_.back().first : loops_.back().second);
+            const auto loop = loops_.back();
+            cleanups(loop.cleanupDepth);
+            builder_.CreateBr(*control == LoopControl::Continue ? loop.advance : loop.next);
+        } else if (const auto* assertion = std::get_if<TestAssertion>(&statement.content)) {
+            assertTest(*assertion);
         } else if (const auto* result = std::get_if<ReturnValue>(&statement.content)) {
             auto* value = result->value ? emit(*result->value) : nullptr;
+            cleanups(0);
             debugLeave();
             if (value)
                 builder_.CreateRet(value);
             else
                 builder_.CreateRetVoid();
+        } else if (const auto* dispatch = std::get_if<EventDispatch>(&statement.content)) {
+            dispatchEvent(*dispatch);
         } else if (const auto* call = std::get_if<Evaluate>(&statement.content)) {
             emit(call->expression);
         } else {
             statements(statement.children);
         }
     }
+    if (!builder_.GetInsertBlock()->hasTerminator())
+        cleanups(scope);
+    cleanups_.pop_back();
+}
+
+void Emitter::buildSceneDispatcher()
+{
+    if (program_.sceneFunctions.empty())
+        return;
+    std::vector<llvm::Type*> fields;
+    for (const auto function : program_.sceneFunctions) {
+        sceneArgumentOffsets_.push_back(static_cast<unsigned>(fields.size()));
+        for (const auto parameter : program_.functions[function].parameters)
+            fields.push_back(nativeType(parameter));
+    }
+    if (!fields.empty()) {
+        auto* layout = llvm::StructType::get(context_, fields);
+        sceneArguments_ = new llvm::GlobalVariable(module_, layout, false, llvm::GlobalValue::InternalLinkage,
+            llvm::Constant::getNullValue(layout), "scene.arguments");
+    }
+    auto* type = builder_.getInt32Ty();
+    pendingScene_ = new llvm::GlobalVariable(module_, type, false, llvm::GlobalValue::InternalLinkage,
+        builder_.getInt32(noSceneRequest), "scene.pending");
+    if (program_.usesSceneStack)
+        sceneDepth_ = new llvm::GlobalVariable(module_, type, false, llvm::GlobalValue::InternalLinkage,
+            builder_.getInt32(0), "scene.depth");
+    if (program_.scenePreview)
+        scenePreviewUsed_ = new llvm::GlobalVariable(module_, builder_.getInt1Ty(), false,
+            llvm::GlobalValue::InternalLinkage, builder_.getFalse(), "scene.preview.used");
+    if (program_.usesSceneResults) {
+        auto* initial = llvm::ConstantPointerNull::get(builder_.getPtrTy());
+        pendingSceneResult_ = new llvm::GlobalVariable(module_, builder_.getPtrTy(), false, llvm::GlobalValue::InternalLinkage,
+            initial, "scene.pending.result");
+        activeSceneResult_ = new llvm::GlobalVariable(module_, builder_.getPtrTy(), false, llvm::GlobalValue::InternalLinkage,
+            initial, "scene.active.result");
+    }
+    runScenes_ = llvm::Function::Create(llvm::FunctionType::get(builder_.getVoidTy(), {type, builder_.getPtrTy()}, false),
+        llvm::Function::InternalLinkage, "scene.run", module_);
+    auto* start = llvm::BasicBlock::Create(context_, "entry", runScenes_);
+    builder_.SetInsertPoint(start);
+    auto* dispatch = block("dispatch");
+    auto* step = block("next");
+    auto* done = block("done");
+    llvm::Value* parentResult = nullptr;
+    if (activeSceneResult_) {
+        parentResult = builder_.CreateLoad(builder_.getPtrTy(), activeSceneResult_);
+        builder_.CreateStore(runScenes_->getArg(1), activeSceneResult_);
+    }
+    builder_.CreateBr(dispatch);
+    builder_.SetInsertPoint(dispatch);
+    auto* next = builder_.CreatePHI(type, 2);
+    next->addIncoming(runScenes_->getArg(0), start);
+    auto* select = builder_.CreateSwitch(next, done, static_cast<unsigned>(program_.sceneFunctions.size()));
+    for (std::size_t i = 0; i < program_.sceneFunctions.size(); ++i) {
+        auto* enter = block("enter");
+        select->addCase(builder_.getInt32(static_cast<std::uint32_t>(i)), enter);
+        builder_.SetInsertPoint(enter);
+        builder_.CreateStore(builder_.getInt32(noSceneRequest), pendingScene_);
+        const auto function = program_.sceneFunctions[i];
+        const auto& parameters = program_.functions[function].parameters;
+        std::vector<llvm::Value*> arguments;
+        for (unsigned j = 0; j < parameters.size(); ++j) {
+            auto* field = builder_.CreateStructGEP(sceneArguments_->getValueType(), sceneArguments_, sceneArgumentOffsets_[i] + j);
+            auto* fieldType = nativeType(parameters[j]);
+            arguments.push_back(builder_.CreateLoad(fieldType, field));
+            builder_.CreateStore(llvm::Constant::getNullValue(fieldType), field);
+        }
+        builder_.CreateCall(functions_[function], arguments);
+        builder_.CreateBr(step);
+    }
+    builder_.SetInsertPoint(step);
+    next->addIncoming(builder_.CreateLoad(type, pendingScene_), step);
+    builder_.CreateBr(dispatch);
+    builder_.SetInsertPoint(done);
+    if (parentResult)
+        builder_.CreateStore(parentResult, activeSceneResult_);
+    builder_.CreateRetVoid();
 }
 
 void Emitter::prepareLocals(const std::vector<ValueType>& types)
@@ -842,19 +1389,87 @@ void Emitter::prepareLocals(const std::vector<ValueType>& types)
 
 void Emitter::roots(bool registerRoots)
 {
-    for (std::size_t i = 0; i < globals_.size(); ++i) {
-        const auto type = program_.globals[i].type;
-        if (!type.isRecord() && !type.isCollection() && type != Type::Json && type != Type::String)
-            continue;
-        auto* global = globals_[i];
+    const auto mark = [&](llvm::GlobalVariable* global) {
         const auto bytes = module_.getDataLayout().getTypeAllocSize(global->getValueType()).getFixedValue();
         if (bytes != 0)
             builder_.CreateCall(module_.getOrInsertFunction(registerRoots ? "flow_add_root" : "flow_remove_root",
                 builder_.getVoidTy(), builder_.getPtrTy(), builder_.getInt64Ty()), {global, builder_.getInt64(bytes)});
+    };
+    for (std::size_t i = 0; i < globals_.size(); ++i) {
+        const auto type = program_.globals[i].type;
+        if (type.isRecord() || type.isCollection() || type == Type::Json || type == Type::String)
+            mark(globals_[i]);
     }
+    if (sceneArguments_)
+        mark(sceneArguments_);
 }
 
-void Emitter::build(llvm::StringRef entryName)
+void Emitter::emitNativeRoutine(const Function& declaration, llvm::Function& function, bool packed)
+{
+    const bool directAsset = packed && !declaration.nativeAssetSymbol.empty();
+    std::vector<llvm::Value*> arguments;
+    llvm::AllocaInst* recordResult = nullptr;
+    const auto result = declaration.result;
+    if (result.isRecord()) {
+        recordResult = builder_.CreateAlloca(nativeType(result));
+        arguments.push_back(recordResult);
+    }
+    for (auto& argument : function.args()) {
+        const auto type = declaration.parameters[argument.getArgNo()];
+        llvm::Value* value = &argument;
+        if (type.isRecord()) {
+            auto* storage = builder_.CreateAlloca(nativeType(type));
+            builder_.CreateStore(value, storage);
+            value = storage;
+        } else if (type == Type::String) {
+            auto* bytes = builder_.CreateExtractValue(value, 0);
+            auto* empty = builder_.CreateGlobalString("", "native.empty");
+            auto* pointer = builder_.getPtrTy();
+            auto* length = builder_.CreateExtractValue(value, 1);
+            value = builder_.CreateSelect(builder_.CreateIsNull(bytes), empty, bytes);
+            if (packed && !directAsset) {
+                auto* signature = llvm::FunctionType::get(pointer, {pointer, builder_.getInt64Ty()}, false);
+                value = builder_.CreateCall(module_.getOrInsertFunction("flow_native_asset_path", signature), {value, length});
+            }
+        } else if (type.isEnum()) {
+            value = builder_.CreateTrunc(value, builder_.getInt32Ty());
+        } else if (value->getType()->isIntegerTy() && value->getType()->getIntegerBitWidth() < 32) {
+            value = builder_.CreateIntCast(value, builder_.getInt32Ty(), type != Type::Boolean && !isUnsigned(type));
+        }
+        arguments.push_back(value);
+    }
+    if (directAsset) {
+        auto* pointer = builder_.getPtrTy();
+        auto* read = llvm::FunctionType::get(pointer, {pointer, pointer}, false);
+        auto* disk = llvm::FunctionType::get(pointer, {pointer, builder_.getInt64Ty()}, false);
+        arguments.push_back(module_.getOrInsertFunction("flow_packed_native_data", read).getCallee());
+        arguments.push_back(module_.getOrInsertFunction("flow_native_asset_path", disk).getCallee());
+    }
+    std::vector<llvm::Type*> parameters;
+    for (auto* argument : arguments)
+        parameters.push_back(argument->getType());
+    auto* abiResult = nativeType(result);
+    if (recordResult)
+        abiResult = builder_.getVoidTy();
+    else if (result.isEnum() || (abiResult->isIntegerTy() && abiResult->getIntegerBitWidth() < 32))
+        abiResult = builder_.getInt32Ty();
+    const auto symbol = module_.getOrInsertFunction(directAsset ? declaration.nativeAssetSymbol : declaration.nativeSymbol,
+        llvm::FunctionType::get(abiResult, parameters, false));
+    llvm::Value* value = builder_.CreateCall(symbol, arguments);
+    if (recordResult)
+        value = builder_.CreateLoad(nativeType(result), recordResult);
+    else if (result == Type::Boolean)
+        value = builder_.CreateIsNotNull(value);
+    else if (abiResult != nativeType(result))
+        value = builder_.CreateIntCast(value, nativeType(result), result.isEnum() || !isUnsigned(result));
+    debugLeave();
+    if (result == Type::Void)
+        builder_.CreateRetVoid();
+    else
+        builder_.CreateRet(value);
+}
+
+void Emitter::build(llvm::StringRef entryName, std::string_view packName, std::string_view packKey, const GameWindowSettings* window)
 {
     for (const auto& record : program_.records)
         layouts_.push_back(llvm::StructType::create(context_, record.name));
@@ -876,17 +1491,38 @@ void Emitter::build(llvm::StringRef entryName)
         auto* signature = llvm::FunctionType::get(nativeType(declaration.result), parameters, false);
         functions_.push_back(llvm::Function::Create(signature, llvm::Function::InternalLinkage, "routine", module_));
     }
+    buildSceneDispatcher();
     for (std::size_t i = 0; i < functions_.size(); ++i) {
+        currentFunction_ = i;
         auto* function = functions_[i];
         const auto& declaration = program_.functions[i];
         builder_.SetInsertPoint(llvm::BasicBlock::Create(context_, "entry", function));
+        if (!declaration.nativeSymbol.empty()) {
+            debugEnter(i);
+            emitNativeRoutine(declaration, *function, !packName.empty());
+            continue;
+        }
         prepareLocals(declaration.locals);
+        sceneReturnValue_ = nullptr;
+        if (declaration.sceneResult) {
+            auto* layout = nativeType(*declaration.sceneResult);
+            sceneReturnValue_ = builder_.CreateAlloca(layout);
+            builder_.CreateStore(llvm::Constant::getNullValue(layout), sceneReturnValue_);
+        }
+        if (declaration.sceneDeltaTime)
+            builder_.CreateStore(llvm::ConstantFP::get(builder_.getDoubleTy(), 0), source(*declaration.sceneDeltaTime));
+        for (const auto& timer : declaration.sceneTimers)
+            builder_.CreateStore(llvm::Constant::getNullValue(nativeType(timer.type)), address(timer));
         for (auto& arg : function->args())
             builder_.CreateStore(&arg, locals_[arg.getArgNo()]);
         debugEnter(i);
+        if (!declaration.scene.empty())
+            scenePhase(ScenePhase::Enter);
         statements(declaration.body);
         if (!builder_.GetInsertBlock()->hasTerminator()) {
             if (declaration.result == Type::Void) {
+                if (declaration.sceneResult)
+                    deliverSceneResult(*declaration.sceneResult);
                 debugLeave();
                 builder_.CreateRetVoid();
             } else {
@@ -895,11 +1531,31 @@ void Emitter::build(llvm::StringRef entryName)
         }
     }
 
+    currentFunction_ = program_.functions.size();
     auto* entry = llvm::Function::Create(llvm::FunctionType::get(builder_.getInt32Ty(), false),
         llvm::Function::ExternalLinkage, entryName, module_);
     builder_.SetInsertPoint(llvm::BasicBlock::Create(context_, "entry", entry));
     prepareLocals(program_.locals);
     builder_.CreateCall(module_.getOrInsertFunction("flow_initialize", builder_.getVoidTy()));
+    if (program_.usesGameRuntime && (window || program_.gameWindow)) {
+        const auto& settings = window ? *window : *program_.gameWindow;
+        const auto values = settings.values();
+        auto* data = llvm::ConstantDataArray::get(context_, llvm::ArrayRef(values.data(), values.size()));
+        auto* config = new llvm::GlobalVariable(module_, data->getType(), true,
+            llvm::GlobalValue::PrivateLinkage, data, "game-window-values");
+        auto* pointer = builder_.getPtrTy();
+        auto configure = module_.getOrInsertFunction("flow_game_configure", builder_.getVoidTy(), pointer, pointer);
+        builder_.CreateCall(configure, {builder_.CreateGlobalString(settings.title), config});
+    }
+    if (!packName.empty()) {
+        auto* pointer = builder_.getPtrTy();
+        auto* mount = llvm::FunctionType::get(builder_.getVoidTy(), {pointer, pointer}, false);
+        llvm::Value* key = llvm::ConstantPointerNull::get(pointer);
+        if (!packKey.empty())
+            key = builder_.CreateGlobalString(packKey);
+        builder_.CreateCall(module_.getOrInsertFunction("flow_mount_asset_pack", mount), {
+            builder_.CreateGlobalString(packName), key});
+    }
     roots(true);
     debugEnter(functions_.size());
     for (std::size_t i = 0; i < program_.globals.size(); ++i)
@@ -914,17 +1570,19 @@ void Emitter::build(llvm::StringRef entryName)
 
 std::expected<std::unique_ptr<llvm::Module>, std::string>
 lower(const Program& program, llvm::LLVMContext& context, const llvm::Triple& triple,
-      const llvm::DataLayout& layout, llvm::StringRef entryName)
+      const llvm::DataLayout& layout, llvm::StringRef entryName, std::string_view packName, std::string_view packKey, const GameWindowSettings* window)
 {
     auto module = std::make_unique<llvm::Module>("FlowLang", context);
     module->setTargetTriple(triple);
     module->setDataLayout(layout);
-    Emitter(program, *module).build(entryName);
+    Emitter(program, *module).build(entryName, packName, packKey, window);
 
     std::string diagnostic;
     llvm::raw_string_ostream errors(diagnostic);
     if (llvm::verifyModule(*module, &errors))
         return std::unexpected("LLVM rejected the generated program: " + diagnostic);
+    if (!program.debugPoints.empty() && program.testName.empty())
+        return module;
     llvm::LoopAnalysisManager loops;
     llvm::FunctionAnalysisManager functions;
     llvm::CGSCCAnalysisManager components;

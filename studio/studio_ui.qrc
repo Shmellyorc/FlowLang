@@ -1,0 +1,12 @@
+<RCC>
+  <qresource prefix="/studio">
+    <file alias="chevron-dark.png">resources/chevron-dark.png</file>
+    <file alias="chevron-light.png">resources/chevron-light.png</file>
+    <file alias="step-up-dark.png">resources/step-up-dark.png</file>
+    <file alias="step-down-dark.png">resources/step-down-dark.png</file>
+    <file alias="step-up-light.png">resources/step-up-light.png</file>
+    <file alias="step-down-light.png">resources/step-down-light.png</file>
+    <file alias="fr.json">resources/fr.json</file>
+    <file alias="es.json">resources/es.json</file>
+  </qresource>
+</RCC>

@@ -1,0 +1,366 @@
+{
+  "format": "flowlang.data",
+  "version": 1,
+  "id": "workshop-gameplay-data",
+  "name": "WorkshopGameplay",
+  "tables": [
+    {
+      "name": "InputBindings",
+      "rowType": "InputBinding",
+      "kind": "Table",
+      "key": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "action",
+          "type": "string"
+        },
+        {
+          "name": "key",
+          "type": "inputKey"
+        },
+        {
+          "name": "button",
+          "type": "gamepadButton"
+        },
+        {
+          "name": "axis",
+          "type": "gamepadAxis"
+        },
+        {
+          "name": "axisDirection",
+          "type": "f64"
+        }
+      ],
+      "rows": [
+        [
+          "move-left",
+          "MoveLeft",
+          "Left",
+          "LeftFaceLeft",
+          "LeftX",
+          "-1"
+        ],
+        [
+          "move-right",
+          "MoveRight",
+          "Right",
+          "LeftFaceRight",
+          "LeftX",
+          "1"
+        ],
+        [
+          "move-up",
+          "MoveUp",
+          "Up",
+          "LeftFaceUp",
+          "LeftY",
+          "-1"
+        ],
+        [
+          "move-down",
+          "MoveDown",
+          "Down",
+          "LeftFaceDown",
+          "LeftY",
+          "1"
+        ],
+        [
+          "pickup",
+          "Interact",
+          "E",
+          "RightFaceDown",
+          "",
+          "0"
+        ],
+        [
+          "door",
+          "UseDoor",
+          "D",
+          "RightFaceRight",
+          "",
+          "0"
+        ],
+        [
+          "pause",
+          "Pause",
+          "Space",
+          "MiddleRight",
+          "",
+          "0"
+        ],
+        [
+          "items",
+          "Items",
+          "I",
+          "RightFaceUp",
+          "",
+          "0"
+        ],
+        [
+          "save",
+          "Save",
+          "F5",
+          "",
+          "",
+          "0"
+        ],
+        [
+          "zoom-in",
+          "ZoomIn",
+          "Equal",
+          "RightTrigger1",
+          "",
+          "0"
+        ],
+        [
+          "zoom-out",
+          "ZoomOut",
+          "Minus",
+          "LeftTrigger1",
+          "",
+          "0"
+        ],
+        [
+          "resume",
+          "Confirm",
+          "Enter",
+          "",
+          "",
+          "0"
+        ],
+        [
+          "new-game",
+          "NewGame",
+          "N",
+          "RightFaceDown",
+          "",
+          "0"
+        ],
+        [
+          "continue",
+          "Continue",
+          "Enter",
+          "RightFaceRight",
+          "",
+          "0"
+        ],
+        [
+          "item-one",
+          "ItemOne",
+          "One",
+          "RightFaceDown",
+          "",
+          "0"
+        ],
+        [
+          "item-two",
+          "ItemTwo",
+          "Two",
+          "RightFaceRight",
+          "",
+          "0"
+        ],
+        [
+          "item-cancel",
+          "Cancel",
+          "Backspace",
+          "RightFaceLeft",
+          "",
+          "0"
+        ],
+        [
+          "ui-up",
+          "UiUp",
+          "Up",
+          "LeftFaceUp",
+          "LeftY",
+          "-1"
+        ],
+        [
+          "ui-down",
+          "UiDown",
+          "Down",
+          "LeftFaceDown",
+          "LeftY",
+          "1"
+        ],
+        [
+          "ui-left",
+          "UiLeft",
+          "Left",
+          "LeftFaceLeft",
+          "LeftX",
+          "-1"
+        ],
+        [
+          "ui-right",
+          "UiRight",
+          "Right",
+          "LeftFaceRight",
+          "LeftX",
+          "1"
+        ],
+        [
+          "ui-next",
+          "UiNext",
+          "Tab",
+          "",
+          "",
+          "0"
+        ],
+        [
+          "ui-confirm",
+          "UiAccept",
+          "Enter",
+          "RightFaceDown",
+          "",
+          "0"
+        ],
+        [
+          "ui-confirm-space",
+          "UiAccept",
+          "Space",
+          "",
+          "",
+          "0"
+        ],
+        [
+          "ui-back",
+          "UiBack",
+          "Backspace",
+          "RightFaceRight",
+          "",
+          "0"
+        ]
+      ]
+    },
+    {
+      "name": "Actors",
+      "rowType": "ActorDefinition",
+      "kind": "Presets",
+      "key": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "speed",
+          "type": "f64"
+        },
+        {
+          "name": "halfWidth",
+          "type": "f64"
+        },
+        {
+          "name": "halfHeight",
+          "type": "f64"
+        },
+        {
+          "name": "size",
+          "type": "f64"
+        },
+        {
+          "name": "initialFacing",
+          "type": "string"
+        }
+      ],
+      "rows": [
+        [
+          "player",
+          "240",
+          "8",
+          "7",
+          "32",
+          "south"
+        ],
+        [
+          "companion",
+          "120",
+          "7",
+          "6",
+          "28",
+          "side"
+        ]
+      ]
+    },
+    {
+      "name": "Cameras",
+      "rowType": "CameraSettings",
+      "kind": "Presets",
+      "key": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "follows",
+          "type": "bool"
+        },
+        {
+          "name": "fixedX",
+          "type": "f64"
+        },
+        {
+          "name": "fixedY",
+          "type": "f64"
+        },
+        {
+          "name": "left",
+          "type": "f64"
+        },
+        {
+          "name": "top",
+          "type": "f64"
+        },
+        {
+          "name": "right",
+          "type": "f64"
+        },
+        {
+          "name": "bottom",
+          "type": "f64"
+        },
+        {
+          "name": "zoom",
+          "type": "f64"
+        },
+        {
+          "name": "response",
+          "type": "f64"
+        }
+      ],
+      "rows": [
+        [
+          "Workshop",
+          "false",
+          "320",
+          "200",
+          "0",
+          "0",
+          "640",
+          "400",
+          "1",
+          "9"
+        ],
+        [
+          "StorageRoom",
+          "true",
+          "400",
+          "250",
+          "0",
+          "0",
+          "800",
+          "500",
+          "1",
+          "9"
+        ]
+      ]
+    }
+  ]
+}

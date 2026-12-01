@@ -1,0 +1,472 @@
+{
+  "format": "flowlang.module",
+  "version": 3,
+  "id": "reusable-actor-runtime",
+  "name": "Actors",
+  "blocks": [
+    {
+      "id": "actor-generation",
+      "kind": "global",
+      "name": "actorGeneration",
+      "type": "i64",
+      "initializer": "0"
+    },
+    {
+      "id": "Bounds",
+      "kind": "valueStruct",
+      "name": "Bounds",
+      "exported": true,
+      "fields": [
+        {
+          "name": "x",
+          "type": "f64"
+        },
+        {
+          "name": "y",
+          "type": "f64"
+        },
+        {
+          "name": "halfWidth",
+          "type": "f64"
+        },
+        {
+          "name": "halfHeight",
+          "type": "f64"
+        }
+      ]
+    },
+    {
+      "id": "Actor",
+      "kind": "struct",
+      "name": "Actor",
+      "exported": true,
+      "fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "definition",
+          "type": "string"
+        },
+        {
+          "name": "generation",
+          "type": "i64"
+        },
+        {
+          "name": "bounds",
+          "type": "Bounds"
+        }
+      ]
+    },
+    {
+      "id": "World",
+      "kind": "struct",
+      "name": "World",
+      "exported": true,
+      "fields": [
+        {
+          "name": "actors",
+          "type": "Dictionary<string, Actor>"
+        }
+      ]
+    },
+    {
+      "id": "TriggerEvent",
+      "kind": "valueStruct",
+      "name": "TriggerEvent",
+      "exported": true,
+      "fields": [
+        {
+          "name": "actor",
+          "type": "string"
+        },
+        {
+          "name": "zone",
+          "type": "string"
+        },
+        {
+          "name": "inside",
+          "type": "bool"
+        },
+        {
+          "name": "entered",
+          "type": "bool"
+        },
+        {
+          "name": "exited",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "id": "AnimationEvent",
+      "kind": "valueStruct",
+      "name": "AnimationEvent",
+      "exported": true,
+      "fields": [
+        {
+          "name": "actor",
+          "type": "string"
+        },
+        {
+          "name": "previous",
+          "type": "string"
+        },
+        {
+          "name": "current",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "NewWorld",
+      "kind": "routine",
+      "name": "NewWorld",
+      "owner": "",
+      "result": "World",
+      "parameters": [],
+      "actions": [
+        {
+          "id": "reusable-actors-0",
+          "kind": "return",
+          "value": "World(Dictionary())"
+        }
+      ],
+      "exported": true,
+      "nativeCategory": "Actors"
+    },
+    {
+      "id": "IsAlive",
+      "kind": "routine",
+      "name": "IsAlive",
+      "owner": "",
+      "result": "bool",
+      "parameters": [
+        {
+          "name": "world",
+          "type": "World"
+        },
+        {
+          "name": "actor",
+          "type": "Actor"
+        }
+      ],
+      "actions": [
+        {
+          "id": "reusable-actors-1",
+          "kind": "return",
+          "value": "world.actors.ContainsKey(actor.id) && world.actors[actor.id].generation == actor.generation"
+        }
+      ],
+      "exported": true,
+      "nativeCategory": "Actors"
+    },
+    {
+      "id": "Spawn",
+      "kind": "routine",
+      "name": "Spawn",
+      "owner": "",
+      "result": "Optional<Actor>",
+      "parameters": [
+        {
+          "name": "world",
+          "type": "World"
+        },
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "definition",
+          "type": "string"
+        },
+        {
+          "name": "bounds",
+          "type": "Bounds"
+        }
+      ],
+      "actions": [
+        {
+          "id": "reusable-actors-3",
+          "kind": "if",
+          "test": "id == \"\" || world.actors.ContainsKey(id)",
+          "actions": [
+            {
+              "id": "reusable-actors-2",
+              "kind": "return",
+              "value": "None()"
+            }
+          ]
+        },
+        {
+          "id": "reusable-actors-4",
+          "kind": "setVariable",
+          "target": "actorGeneration",
+          "operation": "set",
+          "value": "actorGeneration + 1"
+        },
+        {
+          "id": "reusable-actors-5",
+          "kind": "local",
+          "name": "created",
+          "type": "Actor",
+          "initializer": "Actor(id, definition, actorGeneration, bounds)"
+        },
+        {
+          "id": "reusable-actors-6",
+          "kind": "collectionUpdate",
+          "collection": "world.actors",
+          "operation": "set",
+          "index": "id",
+          "value": "created"
+        },
+        {
+          "id": "reusable-actors-7",
+          "kind": "invoke",
+          "target": "Publish",
+          "arguments": [
+            "created",
+            "\"Spawned\""
+          ]
+        },
+        {
+          "id": "reusable-actors-8",
+          "kind": "return",
+          "value": "Some(created)"
+        }
+      ],
+      "exported": true,
+      "nativeCategory": "Actors"
+    },
+    {
+      "id": "Sync",
+      "kind": "routine",
+      "name": "Sync",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "world",
+          "type": "World"
+        },
+        {
+          "name": "actor",
+          "type": "Actor"
+        },
+        {
+          "name": "bounds",
+          "type": "Bounds"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "default": "\"\""
+        }
+      ],
+      "actions": [
+        {
+          "id": "reusable-actors-11",
+          "kind": "if",
+          "test": "IsAlive(world, actor)",
+          "actions": [
+            {
+              "id": "reusable-actors-9",
+              "kind": "setVariable",
+              "target": "actor.bounds",
+              "operation": "set",
+              "value": "bounds"
+            },
+            {
+              "id": "reusable-actors-10",
+              "kind": "invoke",
+              "target": "Publish",
+              "arguments": [
+                "actor",
+                "state"
+              ]
+            }
+          ]
+        }
+      ],
+      "exported": true,
+      "nativeCategory": "Actors"
+    },
+    {
+      "id": "Despawn",
+      "kind": "routine",
+      "name": "Despawn",
+      "owner": "",
+      "result": "bool",
+      "parameters": [
+        {
+          "name": "world",
+          "type": "World"
+        },
+        {
+          "name": "actor",
+          "type": "Actor"
+        }
+      ],
+      "actions": [
+        {
+          "id": "reusable-actors-13",
+          "kind": "if",
+          "test": "!IsAlive(world, actor)",
+          "actions": [
+            {
+              "id": "reusable-actors-12",
+              "kind": "return",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "id": "reusable-actors-14",
+          "kind": "collectionUpdate",
+          "collection": "world.actors",
+          "operation": "remove",
+          "index": "actor.id",
+          "value": ""
+        },
+        {
+          "id": "reusable-actors-15",
+          "kind": "invoke",
+          "target": "Inspect.RemoveActor",
+          "arguments": [
+            "actor.id"
+          ]
+        },
+        {
+          "id": "reusable-actors-16",
+          "kind": "return",
+          "value": "true"
+        }
+      ],
+      "exported": true,
+      "nativeCategory": "Actors"
+    },
+    {
+      "id": "Publish",
+      "kind": "routine",
+      "name": "Publish",
+      "owner": "",
+      "result": "void",
+      "parameters": [
+        {
+          "name": "actor",
+          "type": "Actor"
+        },
+        {
+          "name": "state",
+          "type": "string"
+        }
+      ],
+      "actions": [
+        {
+          "id": "reusable-actors-1000",
+          "kind": "if",
+          "test": "Inspect.Enabled()",
+          "actions": [
+            {
+              "id": "reusable-actors-17",
+              "kind": "invoke",
+              "target": "Inspect.Actor",
+              "arguments": [
+                "actor.id",
+                "actor.definition",
+                "$\"x {actor.bounds.x} · y {actor.bounds.y} · half size {actor.bounds.halfWidth} × {actor.bounds.halfHeight} · {state}\""
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Overlaps",
+      "kind": "routine",
+      "name": "Overlaps",
+      "owner": "",
+      "result": "bool",
+      "parameters": [
+        {
+          "name": "a",
+          "type": "Bounds"
+        },
+        {
+          "name": "b",
+          "type": "Bounds"
+        }
+      ],
+      "actions": [
+        {
+          "id": "reusable-actors-18",
+          "kind": "return",
+          "value": "Math.Abs(a.x - b.x) <= a.halfWidth + b.halfWidth && Math.Abs(a.y - b.y) <= a.halfHeight + b.halfHeight"
+        }
+      ],
+      "exported": true,
+      "nativeCategory": "Collision"
+    },
+    {
+      "id": "StepTrigger",
+      "kind": "routine",
+      "name": "StepTrigger",
+      "owner": "",
+      "result": "TriggerEvent",
+      "parameters": [
+        {
+          "name": "actor",
+          "type": "string"
+        },
+        {
+          "name": "zone",
+          "type": "string"
+        },
+        {
+          "name": "wasInside",
+          "type": "bool"
+        },
+        {
+          "name": "inside",
+          "type": "bool"
+        }
+      ],
+      "actions": [
+        {
+          "id": "reusable-actors-19",
+          "kind": "return",
+          "value": "TriggerEvent(actor, zone, inside, !wasInside && inside, wasInside && !inside)"
+        }
+      ],
+      "exported": true,
+      "nativeCategory": "Triggers"
+    },
+    {
+      "id": "AnimationChanged",
+      "kind": "routine",
+      "name": "AnimationChanged",
+      "owner": "",
+      "result": "bool",
+      "parameters": [
+        {
+          "name": "previous",
+          "type": "string"
+        },
+        {
+          "name": "current",
+          "type": "string"
+        }
+      ],
+      "actions": [
+        {
+          "id": "reusable-actors-20",
+          "kind": "return",
+          "value": "previous != current"
+        }
+      ],
+      "exported": true,
+      "nativeCategory": "Animation"
+    }
+  ]
+}

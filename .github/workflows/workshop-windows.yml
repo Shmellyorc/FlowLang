@@ -1,0 +1,174 @@
+name: Windows Workshop graphics
+on:
+  push:
+    branches: [verify/windows-workshop-graphics]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  workshop:
+    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.target }}
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            target: windows-x64
+            arch: x64
+            qt-host: windows
+            qt-arch: win64_msvc2022_64
+            conda-platform: win-64
+            micromamba-sha256: f8b4284bd4eb1134122eaf93b3ea6c7be567e596de5829e1a6f478e34e41974a
+            sdk-platform: windows
+            gl-sha: 08145a3717e0c1be0d97b74b53070f14eb39cb2f7de22f84fe20d1a581299c12
+            vk-sha: edbf9dc491e346f725730a7cc264e16baba1a7e8df9789153bbd38fb26ab9d3d
+          - runner: windows-11-arm
+            target: windows-arm64
+            arch: arm64
+            qt-host: windows_arm64
+            qt-arch: win64_msvc2022_arm64
+            conda-platform: win-arm64
+            micromamba-sha256: 1fcb3463c684d02366a3d447c153d00922decb16999eef7fb4634d0942a9093e
+            sdk-platform: warm
+            gl-sha: c74c960c0416f3fa7f55dd877c34bbb1408f097cdf20a5638cd10ac1c90ae3c5
+            vk-sha: bbf2deb5e5e3ea5a1e117a60ca6ed49c155e0dc62eed9c72db32ca2d201ccec1
+    env:
+      LLVM_VERSION: 23.1.6
+      QT_VERSION: 6.12.1
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch }}
+      - name: Select the MSVC toolchain
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.arch }}
+      - name: Install Qt
+        shell: bash
+        env:
+          QT_HOST: ${{ matrix.qt-host }}
+          QT_ARCH: ${{ matrix.qt-arch }}
+        run: |
+          python -m pip install aqtinstall==3.3.0
+          python tests/install_ci_qt.py install-qt "$QT_HOST" desktop "$QT_VERSION" "$QT_ARCH" --outputdir "$RUNNER_TEMP/qt"
+          qt_config=$(find "$RUNNER_TEMP/qt" -name Qt6Config.cmake -print -quit)
+          test -n "$qt_config"
+          qt_prefix=$(dirname "$(dirname "$(dirname "$(dirname "$qt_config")")")")
+          echo "QT_PREFIX=$qt_prefix" >> "$GITHUB_ENV"
+          echo "$qt_prefix/bin" >> "$GITHUB_PATH"
+      - name: Install the DLL CRT build of LLVM on Windows
+        shell: pwsh
+        env:
+          CONDA_PLATFORM: ${{ matrix.conda-platform }}
+          MICROMAMBA_SHA256: ${{ matrix.micromamba-sha256 }}
+        run: |
+          $asset = "micromamba-$env:CONDA_PLATFORM.exe"
+          $micromamba = Join-Path $env:RUNNER_TEMP $asset
+          python tests/release_archive.py mamba-org/micromamba-releases 2.10.0-0 $asset $micromamba $env:MICROMAMBA_SHA256
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sdk = Join-Path $env:RUNNER_TEMP "flowlang-llvm"
+          & $micromamba create --yes --root-prefix (Join-Path $env:RUNNER_TEMP "mamba") `
+            --prefix $sdk --platform $env:CONDA_PLATFORM --override-channels --channel conda-forge `
+            "llvmdev=$env:LLVM_VERSION" "clang=$env:LLVM_VERSION=default_nocfg*" "lld=$env:LLVM_VERSION" zlib libxml2-devel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $prefix = Join-Path $sdk "Library"
+          $env:PATH = "$(Join-Path $prefix 'bin');$env:PATH"
+          $version = & (Join-Path $prefix "bin/llvm-config.exe") --version
+          if ($LASTEXITCODE -ne 0 -or $version -ne $env:LLVM_VERSION) {
+            throw "Expected LLVM $env:LLVM_VERSION, got $version"
+          }
+          "FLOWLANG_LLVM_PREFIX=$($prefix.Replace('\', '/'))" >> $env:GITHUB_ENV
+          (Join-Path $prefix "bin") >> $env:GITHUB_PATH
+      - name: Install Vulkan SDK for shader compilation
+        shell: pwsh
+        env:
+          SDK_PLATFORM: ${{ matrix.sdk-platform }}
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'vulkan-sdk.exe'
+          $sdk = Join-Path $env:RUNNER_TEMP 'vulkan-sdk'
+          curl.exe --fail --location --retry 3 "https://sdk.lunarg.com/sdk/download/1.4.363.1/$env:SDK_PLATFORM/vulkan_sdk.exe" --output $installer
+          if ($LASTEXITCODE -ne 0) { throw 'Vulkan SDK download failed' }
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'LunarG') {
+            throw "Unexpected signature for Vulkan SDK installer: $($signature.Status) $($signature.SignerCertificate.Subject)"
+          }
+          $setup = Start-Process $installer -Wait -PassThru -ArgumentList @('--root', $sdk,
+            '--accept-licenses', '--default-answer', '--confirm-command', 'install', 'copy_only=1')
+          if ($setup.ExitCode -ne 0 -or !(Test-Path "$sdk/Bin/glslc.exe")) { throw 'Vulkan SDK install failed' }
+          "VULKAN_SDK=$($sdk.Replace('\', '/'))" >> $env:GITHUB_ENV
+          "$sdk/Bin" >> $env:GITHUB_PATH
+      - name: Build static SDL3
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'SDL3.tar.gz'
+          curl.exe --fail --location --retry 3 https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz -o $archive
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $archive).Hash.ToLower() -ne 'f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f') {
+            throw 'SDL SDK archive did not verify'
+          }
+          New-Item -ItemType Directory -Force build | Out-Null
+          tar.exe -xzf $archive -C build
+          cmake -S build/SDL3-3.4.20 -B build/sdl -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
+            -DCMAKE_BUILD_TYPE=Release -DSDL_STATIC=ON -DSDL_SHARED=OFF -DSDL_TEST_LIBRARY=OFF `
+            -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/sdl --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build/sdl --prefix build/sdl-sdk
+      - name: Build Studio and the Workshop graphics check
+        shell: bash
+        run: |
+          cmake -S . -B build/flow -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX;$FLOWLANG_LLVM_PREFIX;$PWD/build/sdl-sdk"
+          cmake --build build/flow --parallel 3 --target FlowLangStudio flowlang_workshop_graphics
+          cat build/flow/game-renderers.txt
+          grep -qx vulkan build/flow/game-renderers.txt
+      - name: Install software graphics drivers for the hosted VM
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+          GL_SHA: ${{ matrix.gl-sha }}
+          VK_SHA: ${{ matrix.vk-sha }}
+        run: |
+          foreach ($driver in @('llvmpipe', 'lavapipe')) {
+            $staged = "$env:RUNNER_TEMP/$driver"
+            $asset = "mesa-$driver-$env:ARCH-26.3.1.7z"
+            $sha = if ($driver -eq 'llvmpipe') { $env:GL_SHA } else { $env:VK_SHA }
+            curl.exe --fail --location --retry 3 "https://github.com/mmozeiko/build-mesa/releases/download/26.3.1/$asset" --output "$env:RUNNER_TEMP/$asset"
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$env:RUNNER_TEMP/$asset").Hash.ToLower() -ne $sha) {
+              throw "Mesa $driver archive did not verify"
+            }
+            7z x "$env:RUNNER_TEMP/$asset" "-o$staged"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $opengl = Get-ChildItem "$env:RUNNER_TEMP/llvmpipe" -Recurse -Filter opengl32.dll | Select-Object -First 1
+          $icd = Get-ChildItem "$env:RUNNER_TEMP/lavapipe" -Recurse -Filter 'lvp_icd*.json' | Select-Object -First 1
+          if (!$opengl -or !$icd) { throw 'Missing Mesa graphics driver' }
+          "SDL_OPENGL_LIBRARY=$($opengl.FullName)" >> $env:GITHUB_ENV
+          "VK_DRIVER_FILES=$($icd.FullName)" >> $env:GITHUB_ENV
+          "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
+          $loader = Get-ChildItem "$env:VULKAN_SDK/Bin","$env:windir/System32" -Filter vulkan-1.dll | Select-Object -First 1
+          if (!$loader) {
+            foreach ($repo in @('Vulkan-Headers','Vulkan-Loader')) {
+              git clone --depth 1 --branch v1.4.363 "https://github.com/KhronosGroup/$repo.git" "build/$repo"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            cmake -S build/Vulkan-Headers -B build/vk-headers -G Ninja
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --install build/vk-headers --prefix build/vk-header-sdk
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake -S build/Vulkan-Loader -B build/vk-loader -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$PWD/build/vk-header-sdk"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build build/vk-loader --parallel 4
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $loader = Get-ChildItem build/vk-loader -Recurse -Filter vulkan-1.dll | Select-Object -First 1
+          }
+          if (!$loader) { throw 'Missing Windows Vulkan loader' }
+          "SDL_VULKAN_LIBRARY=$($loader.FullName)" >> $env:GITHUB_ENV
+      - name: Run and publish packed Workshop from Studio with both renderers
+        shell: pwsh
+        run: |
+          python tests/workshop_graphics.py examples/opengl-workshop build/results --target "${{ matrix.target }}" --studio build/flow/bin/flowlang_workshop_graphics.exe

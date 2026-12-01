@@ -1,5 +1,8 @@
 #include "studio/sheet.h"
 
+#include <QFileInfo>
+
+#include "compiler/analysis.h"
 #include "document/storage.h"
 #include "studio/icons.h"
 #include "studio/catalog.h"
@@ -22,12 +25,14 @@
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QSet>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QStyledItemDelegate>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <ranges>
 #include <set>
 
 namespace flow::studio {
@@ -73,6 +78,16 @@ bool isAlternative(const Block& block)
     return std::holds_alternative<ElseIf>(block.content) || std::holds_alternative<Else>(block.content);
 }
 
+Block newLibraryBlock(std::string id, BlockContent content)
+{
+    Block block{std::move(id), std::move(content), {}};
+    if (std::holds_alternative<Scene>(block.content)) {
+        block.children = {{block.id + "-enter", ScenePhase::Enter, {}},
+            {block.id + "-update", ScenePhase::Update, {}}, {block.id + "-exit", ScenePhase::Exit, {}}};
+    }
+    return block;
+}
+
 std::vector<storage::ClipboardBlock> selectedBlocks(const Document& document, const std::vector<std::string>& ids,
                                                     bool includeAlternatives)
 {
@@ -84,7 +99,7 @@ std::vector<storage::ClipboardBlock> selectedBlocks(const Document& document, co
             const bool follows = copyAlternatives && isAlternative(block);
             if (selected || follows) {
                 result.push_back({block, condition});
-                copyAlternatives = includeAlternatives && (follows || std::holds_alternative<Compare>(block.content));
+                copyAlternatives = includeAlternatives && (follows || startsBranch(block));
             } else {
                 copyAlternatives = false;
                 self(self, block.conditions, true);
@@ -144,9 +159,35 @@ void distinctName(Block& block, std::vector<Block>& siblings)
 
 enum CellRole {
     KindRole = Qt::UserRole + 1, LabelRole, CodeRole, GlyphRole, EventNumberRole,
-    AddActionTargetRole, InitializerRole, EmptyInitializerRole, OperandRole, BreakpointRole, ExecutionRole, TypeMemberOwnerRole,
-    DisabledRole
+    AddActionTargetRole, InitializerRole, EmptyInitializerRole, OperandRole, BreakpointRole, ExecutionRole, TypeMemberOwnerRole, TypeMemberNameRole, SceneParameterRole, AccentRole, TrailingOperandsRole, DiagnosticRole, DiagnosticExpressionRole,
+    DisabledRole, CallDestinationRole, CallDeclaresResultRole, ExecutionBreakpointRole, MutedBreakpointRole, LogpointRole
 };
+
+template<class Content> auto expressionOperand(Content& content)
+{
+    using String = std::conditional_t<std::is_const_v<Content>, const std::string, std::string>;
+    return std::visit([](auto& item) -> String* {
+        using T = std::remove_cvref_t<decltype(item)>;
+        if constexpr (std::is_same_v<T, Local>) return &item.declaration.initializer;
+        else if constexpr (std::is_same_v<T, Global>) return &item.initializer;
+        else if constexpr (std::is_same_v<T, ConsolePrint>) return &item.argument;
+        else if constexpr (std::is_same_v<T, Assertion>) return &item.actual;
+        else if constexpr (std::is_same_v<T, CollectionUpdate>) return collectionUsesValue(item.operation) ? &item.value : nullptr;
+        else if constexpr (std::is_same_v<T, SetVariable>) return item.operation != AssignmentOperation::Toggle &&
+            item.operation != AssignmentOperation::Reset ? &item.value : nullptr;
+        else if constexpr (std::is_same_v<T, SetGlobal> || std::is_same_v<T, Return> ||
+            std::is_same_v<T, Unwrap> || std::is_same_v<T, PopScene>) return &item.value;
+        else if constexpr (std::is_same_v<T, SceneTimer>) return &item.seconds;
+        else if constexpr (std::is_same_v<T, While> || std::is_same_v<T, If> || std::is_same_v<T, ElseIf>) return &item.test;
+        else if constexpr (std::is_same_v<T, EventAction>) return &item.key;
+        else if constexpr (std::is_same_v<T, Match>) return &item.subject;
+        else if constexpr (std::is_same_v<T, ForEach>) return &item.collection;
+        else if constexpr (std::is_same_v<T, Compare>) return &item.left;
+        else if constexpr (std::is_same_v<T, Repeat>) return &item.count;
+        else if constexpr (std::is_same_v<T, ForRange>) return &item.start;
+        else return nullptr;
+    }, content);
+}
 
 enum class CellKind { Empty, Comment, Declaration, Event, Action, AddAction };
 
@@ -164,17 +205,25 @@ void formatCell(QTreeWidgetItem& item, int column, CellKind kind, Icon glyph,
 
 class SheetDelegate final : public QStyledItemDelegate {
 public:
-    SheetDelegate(QTreeWidget& tree, const Theme& theme)
-        : QStyledItemDelegate(&tree), theme_(theme), codeFont_(QFontDatabase::systemFont(QFontDatabase::FixedFont))
+    SheetDelegate(QTreeWidget& tree, const Theme& theme, const EditorPreferences& preferences,
+                  const ArgumentHints& argumentHints, const std::shared_ptr<const ExpressionArgumentHints>& expressionHints)
+        : QStyledItemDelegate(&tree), tree_(tree), theme_(theme), preferences_(preferences),
+          argumentHints_(argumentHints), expressionHints_(expressionHints)
     {
-        codeFont_.setPixelSize(13);
     }
 
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
     {
         const auto kind = static_cast<CellKind>(index.data(KindRole).toInt());
-        const auto height = kind == CellKind::Declaration ? 25 : kind == CellKind::Comment ? 34 : 30;
-        return {QStyledItemDelegate::sizeHint(option, index).width(), height};
+        const int height = baseHeight(kind);
+        int depth = tree_.rootIsDecorated() ? 1 : 0;
+        for (auto parent = index.parent(); parent.isValid(); parent = parent.parent())
+            ++depth;
+        const int width = tree_.viewport()->width() - depth * tree_.indentation() - 5;
+        auto font = option.font;
+        font.setBold(kind == CellKind::Comment || kind == CellKind::Event);
+        const int occupied = layoutOperands(nullptr, index, QPoint(), width, prefixWidth(index, font), height - 4);
+        return {QStyledItemDelegate::sizeHint(option, index).width(), qMax(height, occupied + 4)};
     }
 
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
@@ -193,7 +242,8 @@ public:
 
         const QRect clip = option.rect;
         const bool selected = option.state.testFlag(QStyle::State_Selected);
-        QRect box = clip.adjusted(2, 2, -3, -2);
+        const QRect box = clip.adjusted(2, 2, -3, -2);
+        const QRect firstLine(box.topLeft(), QSize(box.width(), baseHeight(kind) - 4));
 
         QColor background = c.action;
         QColor border = c.border;
@@ -210,9 +260,15 @@ public:
             background = c.selection;
         if (selected)
             border = kind == CellKind::Event ? c.conditionSelected : c.accent;
+        if (index.data(DiagnosticRole).isValid())
+            border = QColor("#d44b59");
         if (index.data(ExecutionRole).toBool()) {
             background = c.condition;
             border = QColor("#d09221");
+            if (index.data(ExecutionBreakpointRole).toBool()) {
+                background = theme_ == Theme::Dark ? QColor("#492333") : QColor("#ffdae0");
+                border = QColor("#e04b53");
+            }
         }
 
         painter->save();
@@ -228,16 +284,16 @@ public:
         else
             painter->drawRoundedRect(shape, 5, 5);
 
-        if (kind == CellKind::Event) {
+        const QColor accent(index.data(AccentRole).toString());
+        if (kind == CellKind::Event || accent.isValid()) {
             painter->setPen(Qt::NoPen);
-            painter->setBrush(selected ? c.conditionSelected : c.conditionBorder);
+            painter->setBrush(accent.isValid() ? accent : selected ? c.conditionSelected : c.conditionBorder);
             painter->drawRoundedRect(QRectF(shape.left() + 0.5, shape.top() + 2, 3, shape.height() - 4), 1.5, 1.5);
         }
 
         int left = box.left() + 9;
-        if (index.data(GlyphRole).isValid()) {
-            const auto glyph = static_cast<Icon>(index.data(GlyphRole).toInt());
-            const QRect badge(left, box.center().y() - 9, 18, 18);
+        const auto drawGlyph = [&](Icon glyph) {
+            const QRect badge(left, firstLine.center().y() - 9, 18, 18);
             QColor tint("#3279d4");
             if (glyph == Icon::Text)
                 tint = QColor("#872bd7");
@@ -251,15 +307,41 @@ public:
             const auto glyphInk = glyph == Icon::Comment ? ink : glyph == Icon::Flag ? c.conditionSelected : QColor(Qt::white);
             paintIcon(*painter, QRectF(badge).adjusted(1, 1, -1, -1), glyph, glyphInk);
             left += 27;
-        }
+        };
+        const bool declaresResult = index.data(CallDeclaresResultRole).toBool();
+        if (declaresResult)
+            drawGlyph(Icon::Text);
+        else if (index.data(GlyphRole).isValid())
+            drawGlyph(static_cast<Icon>(index.data(GlyphRole).toInt()));
 
         auto font = option.font;
         font.setBold(kind == CellKind::Comment || kind == CellKind::Event);
         painter->setFont(font);
         painter->setPen(ink);
+        const auto destination = index.data(CallDestinationRole).toString();
+        if (!destination.isEmpty()) {
+            const QFontMetrics metrics(codeFont());
+            const int width = metrics.horizontalAdvance(destination) + 12;
+            const QRect field(left, firstLine.center().y() - (metrics.height() + 4) / 2, width, metrics.height() + 4);
+            painter->setFont(codeFont());
+            if (declaresResult) {
+                painter->setPen(c.declarationBorder);
+                painter->setBrush(c.declaration);
+                painter->drawRoundedRect(field, 4, 4);
+            }
+            painter->setPen(ink);
+            painter->drawText(field.adjusted(6, 0, -6, 0), Qt::AlignVCenter, destination);
+            painter->drawText(field.right() + 7, firstLine.center().y() + (metrics.ascent() - metrics.descent()) / 2, "=");
+            left += width + metrics.horizontalAdvance('=') + 14;
+        }
+        if (declaresResult) {
+            drawGlyph(Icon::Function);
+            painter->setPen(ink);
+        }
+        painter->setFont(font);
         const auto label = index.data(LabelRole).toString();
         if (!label.isEmpty()) {
-            const QRect textRect(left, box.top(), qMax(0, box.right() - left - 6), box.height());
+            const QRect textRect(left, firstLine.top(), qMax(0, firstLine.right() - left - 6), firstLine.height());
             const QFontMetrics labelMetrics(font);
             painter->drawText(textRect, Qt::AlignVCenter,
                 labelMetrics.elidedText(label, Qt::ElideRight, textRect.width()));
@@ -269,74 +351,205 @@ public:
         const auto code = index.data(CodeRole).toString();
         if (!code.isEmpty() && left < box.right() - 5) {
             const auto value = code.trimmed();
-            painter->setFont(codeFont_);
+            painter->setFont(codeFont());
             if (value.startsWith('"'))
                 painter->setPen(c.codeString);
             else if (value == "true" || value == "false")
                 painter->setPen(c.codeBoolean);
-            const QRect codeRect(left, box.top(), box.right() - left - 5, box.height());
+            const QRect codeRect(left, firstLine.top(), firstLine.right() - left - 5, firstLine.height());
             painter->drawText(codeRect, Qt::AlignVCenter,
-                QFontMetrics(codeFont_).elidedText(code, Qt::ElideRight, codeRect.width()));
-            left += QFontMetrics(codeFont_).horizontalAdvance(code) + 9;
+                QFontMetrics(codeFont()).elidedText(code, Qt::ElideRight, codeRect.width()));
+            left += QFontMetrics(codeFont()).horizontalAdvance(code) + 9;
         }
-        if (index.data(OperandRole).isValid() && left < box.right() - 8) {
-            const auto operand = index.data(OperandRole).toString();
-            const QFontMetrics metrics(codeFont_);
-            const int width = qMin(box.right() - left - 4, qMax(33, metrics.horizontalAdvance(operand) + 14));
-            const QRect pill(left, box.center().y() - 10, width, 20);
-            painter->setFont(codeFont_);
-            painter->setPen(c.conditionSelected);
-            painter->setBrush(c.condition);
-            painter->drawRoundedRect(pill, 8, 8);
-            painter->setPen(operand.isEmpty() ? c.muted : c.text);
-            painter->drawText(pill.adjusted(6, 0, -6, 0), Qt::AlignVCenter,
-                metrics.elidedText(operand.isEmpty() ? QObject::tr("<empty>") : operand, Qt::ElideRight, width - 10));
-        }
-        if (index.data(InitializerRole).isValid() && left < box.right() - 5) {
-            const auto initializer = index.data(InitializerRole).toString().trimmed();
-            const QFontMetrics metrics(codeFont_);
-            painter->setFont(codeFont_);
-            const bool empty = index.data(EmptyInitializerRole).toBool();
-            if (empty) {
-                painter->setPen(c.muted);
-            } else {
-                painter->setPen(c.text);
-                painter->drawText(QRect(left, box.top(), 18, box.height()), Qt::AlignVCenter, QStringLiteral("="));
-                left += 18;
-            }
-            if (!empty && initializer.startsWith('"'))
-                painter->setPen(c.codeString);
-            else if (initializer == "true" || initializer == "false")
-                painter->setPen(c.codeBoolean);
-            const QRect valueRect(left, box.top(), qMax(0, box.right() - left - 5), box.height());
-            painter->drawText(valueRect, Qt::AlignVCenter,
-                metrics.elidedText(empty ? QObject::tr("<empty>") : initializer, Qt::ElideRight, valueRect.width()));
-        }
+        layoutOperands(painter, index, box.topLeft(), box.width(), prefixWidth(index, font), firstLine.height());
         painter->restore();
     }
 
 private:
+    QFont codeFont() const
+    {
+        static const auto normal = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        auto font = normal;
+        font.setPixelSize(preferences_.textSize);
+        return font;
+    }
+
+    int baseHeight(CellKind kind) const
+    {
+        const auto base = kind == CellKind::Declaration ? 25 : kind == CellKind::Comment ? 34 : 30;
+        return qMax(base, QFontMetrics(codeFont()).height() + 12);
+    }
+
+    int prefixWidth(const QModelIndex& index, const QFont& labelFont) const
+    {
+        int width = index.data(GlyphRole).isValid() ? 36 : 9;
+        const auto label = index.data(LabelRole).toString();
+        const auto code = index.data(CodeRole).toString();
+        const auto destination = index.data(CallDestinationRole).toString();
+        if (!destination.isEmpty())
+            width += QFontMetrics(codeFont()).horizontalAdvance(destination + '=') + 26;
+        if (index.data(CallDeclaresResultRole).toBool())
+            width += 27;
+        if (!label.isEmpty())
+            width += QFontMetrics(labelFont).horizontalAdvance(label) + 8;
+        if (!code.isEmpty())
+            width += QFontMetrics(codeFont()).horizontalAdvance(code) + 9;
+        return width;
+    }
+
+    int layoutOperands(QPainter* painter, const QModelIndex& index, QPoint origin, int width,
+                       int left, int rowHeight) const
+    {
+        const auto font = codeFont();
+        const QFontMetrics metrics(font);
+        const auto& palette = colors(theme_);
+        const bool full = preferences_.expressionDisplay == ExpressionDisplay::Full;
+        const auto trailing = index.data(TrailingOperandsRole).toStringList();
+        const auto operand = index.data(OperandRole);
+        const auto initializer = index.data(InitializerRole);
+        if (width < 25 || (!operand.isValid() && !initializer.isValid() && trailing.isEmpty()))
+            return rowHeight;
+
+        int y = 0;
+        int used = rowHeight;
+        bool lineHasOperand = true;
+        const auto wrap = [&] {
+            left = qMin(24, width / 5);
+            y = used + 2;
+            used = y + rowHeight;
+            lineHasOperand = false;
+        };
+        const auto expression = [&](const QString& value) {
+            int available = width - left - 5;
+            if (full && available < 25) {
+                wrap();
+                available = width - left - 5;
+            }
+            auto size = layoutExpressionPreview(nullptr, {}, available, font, value, theme_, preferences_.expressionDisplay,
+                    argumentHints_, expressionHints_.get());
+            if (full && lineHasOperand && size.height() > rowHeight) {
+                wrap();
+                available = width - left - 5;
+                size = layoutExpressionPreview(nullptr, {}, available, font, value, theme_, preferences_.expressionDisplay,
+                    argumentHints_, expressionHints_.get());
+            }
+            if (painter) {
+                const auto start = origin + QPoint(left, y + qMax(0, (rowHeight - size.height()) / 2));
+                layoutExpressionPreview(painter, start, available, font, value, theme_, preferences_.expressionDisplay,
+                    argumentHints_, expressionHints_.get());
+                const auto diagnostic = index.data(DiagnosticExpressionRole);
+                if (diagnostic.isValid() && diagnostic.toString() == value && size.width() > 0) {
+                    painter->setPen(QPen(QColor("#d44b59"), 2));
+                    painter->drawLine(start + QPoint(2, size.height() - 2),
+                        start + QPoint(size.width() - 3, size.height() - 2));
+                }
+            }
+            used = qMax(used, y + size.height());
+            lineHasOperand = true;
+            left += size.width() + 5;
+            if (full && size.height() > rowHeight)
+                left = width;
+        };
+        const auto separator = [&](const QString& value) {
+            const int length = metrics.horizontalAdvance(value);
+            if (full && left + length > width - 5)
+                wrap();
+            if (painter) {
+                painter->setFont(font);
+                painter->setPen(palette.muted);
+                painter->drawText(QRect(origin + QPoint(left, y), QSize(length, rowHeight)), Qt::AlignVCenter, value);
+            }
+            left += length;
+        };
+        if (operand.isValid())
+            expression(operand.toString());
+        for (qsizetype i = 0; i < trailing.size() && (full || left < width); ++i) {
+            if (i % 2 == 0)
+                separator(trailing[i]);
+            else
+                expression(trailing[i]);
+        }
+        if (initializer.isValid()) {
+            if (index.data(EmptyInitializerRole).toBool()) {
+                separator(QObject::tr("<empty>"));
+            } else {
+                separator(QStringLiteral("= "));
+                expression(initializer.toString());
+            }
+        }
+        return used;
+    }
+
+    const QTreeWidget& tree_;
     const Theme& theme_;
-    QFont codeFont_;
+    const EditorPreferences& preferences_;
+    const ArgumentHints& argumentHints_;
+    const std::shared_ptr<const ExpressionArgumentHints>& expressionHints_;
 };
 
 class SheetTree final : public QTreeWidget {
-public:
-    SheetTree(const Theme& theme, Sheet& sheet) : QTreeWidget(&sheet), theme_(theme), sheet_(sheet) {}
+    class Gutter final : public QWidget {
+    public:
+        Gutter(SheetTree& tree, QWidget& parent) : QWidget(&parent), tree_(tree)
+        {
+            setObjectName("sheetGutter");
+            setAccessibleName(tr("Line numbers and breakpoints"));
+        }
 
-protected:
-    void mousePressEvent(QMouseEvent* event) override
-    {
-        if (event->button() == Qt::LeftButton && event->position().x() < 14) {
-            const auto row = indexAt(QPoint(viewport()->width() - 8, event->position().toPoint().y()));
-            const auto block = row.data(Qt::UserRole).toString();
-            if (sheet_.canBreakAt(block.toStdString())) {
-                sheet_.toggleBreakpoint(block);
+    protected:
+        void paintEvent(QPaintEvent*) override
+        {
+            QPainter painter(this);
+            tree_.paintGutter(painter, rect());
+        }
+
+        void mousePressEvent(QMouseEvent* event) override
+        {
+            if (event->button() == Qt::LeftButton &&
+                tree_.toggleBreakpointAt(event->position().toPoint().y() - tree_.gutterOffset())) {
                 event->accept();
                 return;
             }
+            QWidget::mousePressEvent(event);
         }
-        QTreeWidget::mousePressEvent(event);
+
+    private:
+        SheetTree& tree_;
+    };
+
+public:
+    SheetTree(const Theme& theme, Sheet& sheet)
+        : QTreeWidget(&sheet), theme_(theme), sheet_(sheet), gutter_(new Gutter(*this, sheet))
+    {
+        connect(verticalScrollBar(), &QScrollBar::valueChanged, gutter_, qOverload<>(&QWidget::update));
+        connect(this, &QTreeWidget::itemExpanded, gutter_, qOverload<>(&QWidget::update));
+        connect(this, &QTreeWidget::itemCollapsed, gutter_, qOverload<>(&QWidget::update));
+        setGutterLineCount(0);
+    }
+
+    QWidget* gutterWidget() const { return gutter_; }
+
+    void setGutterLineCount(int count)
+    {
+        lineCount_ = count;
+        const auto metrics = QFontMetrics(font());
+        const int digits = qMax(3, int(QString::number(lineCount_).size()));
+        const int width = 22 + metrics.horizontalAdvance(QString(digits, QLatin1Char('8')));
+        gutter_->setFixedWidth(width);
+        gutter_->update();
+    }
+
+    void updateGutter() { setGutterLineCount(lineCount_); }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QTreeWidget::resizeEvent(event);
+        if (event->oldSize().width() != event->size().width()) {
+            setIndentation(qBound(14, viewport()->width() / 18, eventIndent));
+            scheduleDelayedItemsLayout();
+        }
+        gutter_->update();
     }
 
     void keyPressEvent(QKeyEvent* event) override
@@ -449,31 +662,6 @@ protected:
         }
     }
 
-    void drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
-    {
-        QTreeWidget::drawRow(painter, option, index);
-        const auto& c = colors(theme_);
-        painter->save();
-        if (index.data(EventNumberRole).isValid()) {
-            painter->setPen(c.text);
-            painter->drawText(QRect(13, option.rect.top(), 15, option.rect.height()), Qt::AlignCenter,
-                index.data(EventNumberRole).toString());
-        }
-        const int y = option.rect.center().y();
-        if (index.data(BreakpointRole).toBool()) {
-            painter->setRenderHint(QPainter::Antialiasing);
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(QColor("#e04b53"));
-            painter->drawEllipse(QPoint(7, y), 5, 5);
-        }
-        if (index.data(ExecutionRole).toBool()) {
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(QColor("#ecad39"));
-            painter->drawPolygon(QPolygon{QPoint(1, y - 5), QPoint(12, y), QPoint(1, y + 5)});
-        }
-        painter->restore();
-    }
-
     void drawBranches(QPainter* painter, const QRect& rect, const QModelIndex& index) const override
     {
         const auto& c = colors(theme_);
@@ -512,6 +700,54 @@ protected:
     }
 
 private:
+    int gutterOffset() const
+    {
+        return viewport()->mapToGlobal(QPoint()).y() - gutter_->mapToGlobal(QPoint()).y();
+    }
+
+    bool toggleBreakpointAt(int y)
+    {
+        const auto block = indexAt(QPoint(viewport()->width() - 8, y)).data(Qt::UserRole).toString();
+        if (!sheet_.canBreakAt(block.toStdString()))
+            return false;
+        sheet_.toggleBreakpoint(block);
+        return true;
+    }
+
+    void paintGutter(QPainter& painter, const QRect& area) const
+    {
+        const auto& c = colors(theme_);
+        painter.fillRect(area, c.canvas);
+        painter.setFont(font());
+        const int offset = gutterOffset();
+        painter.setClipRect(area.adjusted(0, qMax(0, offset), 0, 0));
+        for (auto row = indexAt(QPoint(viewport()->width() - 8, 0)); row.isValid(); row = indexBelow(row)) {
+            const auto rect = visualRect(row).translated(0, offset);
+            if (rect.top() >= area.height())
+                break;
+            if (const auto line = row.data(EventNumberRole); line.isValid()) {
+                painter.setPen(c.text);
+                painter.drawText(QRect(16, rect.top(), area.width() - 21, rect.height()),
+                    Qt::AlignRight | Qt::AlignVCenter, line.toString());
+            }
+            const int y = rect.center().y();
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            if (row.data(BreakpointRole).toBool()) {
+                painter.setBrush(row.data(MutedBreakpointRole).toBool() ? c.muted :
+                    row.data(LogpointRole).toBool() ? QColor("#4398dc") : QColor("#e04b53"));
+                if (row.data(LogpointRole).toBool())
+                    painter.drawPolygon(QPolygon{QPoint(7, y - 6), QPoint(13, y), QPoint(7, y + 6), QPoint(1, y)});
+                else
+                    painter.drawEllipse(QPoint(7, y), 5, 5);
+            }
+            if (row.data(ExecutionRole).toBool()) {
+                painter.setBrush(row.data(ExecutionBreakpointRole).toBool() ? QColor("#e04b53") : QColor("#ecad39"));
+                painter.drawPolygon(QPolygon{QPoint(1, y - 5), QPoint(12, y), QPoint(1, y + 5)});
+            }
+        }
+    }
+
     struct Destination {
         std::string id;
         Placement placement;
@@ -546,6 +782,8 @@ private:
             return target;
 
         const auto rect = visualRect(index);
+        if (token.startsWith(u"operator:"))
+            return {index.data(Qt::UserRole).toString().toStdString(), Placement::Inside, rect.adjusted(3, 2, -3, -2)};
         if (point.y() <= rect.top() + 6 || point.y() >= rect.bottom() - 6 ||
             index.data(AddActionTargetRole).isValid())
             return target;
@@ -579,6 +817,8 @@ private:
 
     const Theme& theme_;
     Sheet& sheet_;
+    Gutter* gutter_;
+    int lineCount_ = 0;
     QRect mark_;
 };
 
@@ -590,6 +830,10 @@ void tag(QTreeWidgetItem& item, const std::string& id, int column = 0)
 void markBehavior(QTreeWidgetItem& row, const Block& block)
 {
     row.setData(0, DisabledRole, block.disabled);
+    row.setData(0, AccentRole, display(block.accent));
+    if (const auto badge = std::ranges::find(blockBadges, std::string_view(block.badge), &decltype(blockBadges)::value_type::first);
+        badge != blockBadges.end())
+        row.setData(0, GlyphRole, static_cast<int>(badge->second));
     QStringList details{row.toolTip(0).isEmpty() ? row.text(0) : row.toolTip(0)};
     if (block.disabled)
         details.append(QObject::tr("Disabled"));
@@ -609,7 +853,9 @@ void showCondition(QTreeWidgetItem& row, const Block& condition)
         display(comparisonName(comparison.operation)), display(comparison.right));
     tag(row, condition.id);
     row.setText(0, QObject::tr("Compare %1").arg(code));
-    formatCell(row, 0, CellKind::Event, Icon::Compare, QObject::tr("Compare"), code);
+    formatCell(row, 0, CellKind::Event, Icon::Compare, QObject::tr("Compare"));
+    row.setData(0, OperandRole, display(comparison.left));
+    row.setData(0, TrailingOperandsRole, QStringList{display(comparisonName(comparison.operation)) + ' ', display(comparison.right)});
     markBehavior(row, condition);
 }
 
@@ -626,10 +872,13 @@ bool isGlobal(const Block& block)
 
 QString parameterText(const Parameter& parameter)
 {
-    return QStringLiteral("%1: %2").arg(display(parameter.name), display(typeName(parameter.type)));
+    auto label = QStringLiteral("%1: %2").arg(display(parameter.name), display(typeName(parameter.type)));
+    if (parameter.initializer)
+        label += QStringLiteral(" = ") + display(*parameter.initializer);
+    return label;
 }
 
-void showAction(QTreeWidgetItem& row, const Block& action)
+void showAction(QTreeWidgetItem& row, const Block& action, ArgumentHints hints, QStringList parameters)
 {
     tag(row, action.id);
     QString label;
@@ -638,14 +887,29 @@ void showAction(QTreeWidgetItem& row, const Block& action)
     const Global* initializer = nullptr;
     if (const auto* print = std::get_if<ConsolePrint>(&action.content)) {
         label = QObject::tr("Console.Print(");
-        code = display(print->argument) + " )";
+        if (hints == ArgumentHints::All)
+            label += QStringLiteral("value:");
+        row.setData(0, OperandRole, display(print->argument));
+        row.setData(0, TrailingOperandsRole, QStringList{QStringLiteral(")")});
         glyph = Icon::Print;
+    } else if (const auto* assertion = std::get_if<Assertion>(&action.content)) {
+        label = display(assertionName(assertion->kind)) + '(';
+        row.setData(0, OperandRole, display(assertion->actual));
+        QStringList trailing;
+        if (assertion->kind == AssertionKind::Equal || assertion->kind == AssertionKind::Near)
+            trailing << QStringLiteral(", ") << display(assertion->expected);
+        if (assertion->kind == AssertionKind::Near)
+            trailing << QStringLiteral(", ") << display(assertion->tolerance);
+        trailing << QStringLiteral(")");
+        row.setData(0, TrailingOperandsRole, trailing);
+        glyph = Icon::Compare;
     } else if (const auto* assignment = std::get_if<SetGlobal>(&action.content)) {
         label = QObject::tr("Set");
-        code = QObject::tr("%1  ←").arg(display(assignment->name));
+        code = QObject::tr("%1 =").arg(display(assignment->name));
         row.setData(0, OperandRole, display(assignment->value));
     } else if (const auto* temporary = std::get_if<Local>(&action.content)) {
-        label = QObject::tr("Local %1").arg(display(typeName(temporary->declaration.type)));
+        label = (temporary->declaration.constant ? QObject::tr("Constant %1") : QObject::tr("Local %1"))
+            .arg(display(typeName(temporary->declaration.type)));
         code = display(temporary->declaration.name);
         initializer = &temporary->declaration;
         glyph = Icon::Text;
@@ -654,7 +918,7 @@ void showAction(QTreeWidgetItem& row, const Block& action)
         label[0] = label[0].toUpper();
         code = display(update->target);
         if (update->operation != AssignmentOperation::Toggle && update->operation != AssignmentOperation::Reset)
-            code += update->operation == AssignmentOperation::Set ? QStringLiteral("  ←") : QObject::tr("  by");
+            code += update->operation == AssignmentOperation::Set ? QStringLiteral(" =") : QObject::tr("  by");
         if (update->operation != AssignmentOperation::Toggle && update->operation != AssignmentOperation::Reset)
             row.setData(0, OperandRole, display(update->value));
     } else if (const auto* collection = std::get_if<CollectionUpdate>(&action.content)) {
@@ -664,23 +928,95 @@ void showAction(QTreeWidgetItem& row, const Block& action)
         if (collection->operation == CollectionOperation::Set || collection->operation == CollectionOperation::Remove)
             code += QStringLiteral("[%1]").arg(display(collection->index));
         if (collectionUsesValue(collection->operation))
-            code += QStringLiteral("  ←");
+            code += collection->operation == CollectionOperation::Set ? QStringLiteral(" =") : QStringLiteral("  ←");
         if (collectionUsesValue(collection->operation))
             row.setData(0, OperandRole, display(collection->value));
         glyph = Icon::Panels;
     } else if (const auto* invoke = std::get_if<Invoke>(&action.content)) {
         label = QObject::tr("Call");
-        QStringList arguments;
-        for (const auto& argument : invoke->arguments)
-            arguments.push_back(display(argument));
-        code = QStringLiteral("%1(%2)").arg(display(invoke->target), arguments.join(", "));
-        if (!invoke->destination.empty())
-            code += QStringLiteral(" → %1").arg(display(invoke->destination));
-        glyph = Icon::File;
+        if (parameters.isEmpty())
+            if (const auto builtin = std::ranges::find(builtins, invoke->target, &Builtin::name); builtin != std::end(builtins))
+                for (const auto& parameter : builtin->arguments())
+                    parameters.push_back(QString::fromUtf8(parameter.name));
+        code = display(invoke->target);
+        QStringList parts;
+        for (std::size_t i = 0; i < invoke->arguments.size(); ++i) {
+            auto name = i < invoke->argumentNames.size() ? display(invoke->argumentNames[i]) : QString{};
+            if (name.isEmpty() && (hints == ArgumentHints::All ||
+                (hints == ArgumentHints::Multiple && invoke->arguments.size() > 1)))
+                name = parameters.value(qsizetype(i));
+            auto prefix = parts.isEmpty() ? QStringLiteral("(") : QStringLiteral(", ");
+            if (!name.isEmpty())
+                prefix += name + QStringLiteral(": ");
+            parts.append({prefix, display(invoke->arguments[i])});
+        }
+        parts.push_back(parts.isEmpty() ? QStringLiteral("()") : QStringLiteral(")"));
+        if (!invoke->destination.empty() || invoke->declareResult) {
+            const auto destination = invoke->destination.empty() ? QObject::tr("<name>") : display(invoke->destination);
+            row.setData(0, CallDestinationRole, invoke->declareResult ? QObject::tr("Local %1").arg(destination) : destination);
+            row.setData(0, CallDeclaresResultRole, invoke->declareResult);
+        }
+        row.setData(0, TrailingOperandsRole, parts);
+        glyph = callableIcon(invoke->target);
+    } else if (const auto* event = std::get_if<EventAction>(&action.content)) {
+        label = QCoreApplication::translate("FlowEvent", eventActionName(event->operation));
+        glyph = Icon::Flag;
+        row.setData(0, OperandRole, display(event->key));
+        if (!event->argument.empty())
+            row.setData(0, TrailingOperandsRole, QStringList{
+                event->operation == EventOperation::Emit ? QObject::tr(" with ") : QObject::tr(" → "), display(event->argument)});
+        else if (event->operation == EventOperation::Unsubscribe)
+            row.setData(0, TrailingOperandsRole, QStringList{QObject::tr(" · all handlers")});
+    } else if (const auto* unwrap = std::get_if<Unwrap>(&action.content)) {
+        label = QObject::tr("Local");
+        code = display(unwrap->name) + QStringLiteral(" =");
+        row.setData(0, OperandRole, display(unwrap->value));
+        row.setData(0, TrailingOperandsRole, QStringList{QObject::tr(" or return failure")});
+        glyph = Icon::Text;
     } else if (const auto* result = std::get_if<Return>(&action.content)) {
         label = QObject::tr("Return");
-        code = display(result->value);
+        if (!result->value.empty())
+            row.setData(0, OperandRole, display(result->value));
         glyph = Icon::Undo;
+    } else if (std::holds_alternative<RunScenes>(action.content) || std::holds_alternative<GoToScene>(action.content)) {
+        const auto* run = std::get_if<RunScenes>(&action.content);
+        const auto* move = std::get_if<GoToScene>(&action.content);
+        label = run ? QObject::tr("Run Scenes") : move->push ? QObject::tr("Push Scene") : QObject::tr("Go to Scene");
+        code = display(run ? run->initial : move->target);
+        glyph = run ? Icon::Run : move->push ? Icon::Add : Icon::Chevron;
+        QStringList parts;
+        for (const auto& argument : run ? run->arguments : move->arguments)
+            parts.append({parts.isEmpty() ? QStringLiteral(" (") : QStringLiteral(", "),
+                argument.empty() ? QObject::tr("default") : display(argument)});
+        if (!parts.isEmpty())
+            parts.push_back(QStringLiteral(")"));
+        if (move && !move->destination.empty()) {
+            const auto suffix = QStringLiteral(" → %1").arg(display(move->destination));
+            if (parts.isEmpty())
+                parts.push_back(suffix);
+            else
+                parts.back() += suffix;
+        }
+        if (!parts.isEmpty())
+            row.setData(0, TrailingOperandsRole, parts);
+    } else if (const auto* pop = std::get_if<PopScene>(&action.content)) {
+        label = QObject::tr("Pop Scene");
+        glyph = Icon::Undo;
+        if (!pop->value.empty())
+            row.setData(0, OperandRole, display(pop->value));
+    } else if (const auto* timer = std::get_if<SceneTimer>(&action.content)) {
+        label = timer->repeat ? QObject::tr("Repeat Scene Timer") : QObject::tr("Start Scene Timer");
+        glyph = Icon::Build;
+        code = QObject::tr("%1 for").arg(display(timer->name));
+        row.setData(0, OperandRole, display(timer->seconds));
+        row.setData(0, TrailingOperandsRole, QStringList{QObject::tr(" seconds")});
+    } else if (const auto* timer = std::get_if<CancelSceneTimer>(&action.content)) {
+        label = QObject::tr("Cancel Scene Timer");
+        glyph = Icon::Stop;
+        code = display(timer->name);
+    } else if (std::holds_alternative<StopScenes>(action.content)) {
+        label = QObject::tr("Stop Scenes");
+        glyph = Icon::Stop;
     } else {
         const bool exit = std::get<LoopControl>(action.content) == LoopControl::Break;
         label = exit ? QObject::tr("Break") : QObject::tr("Continue");
@@ -689,9 +1025,16 @@ void showAction(QTreeWidgetItem& row, const Block& action)
     row.setText(0, code.isEmpty() ? label : label + " " + code);
     if (row.data(0, OperandRole).isValid())
         row.setText(0, row.text(0) + ' ' + row.data(0, OperandRole).toString());
+    const auto trailing = row.data(0, TrailingOperandsRole).toStringList();
+    if (!trailing.isEmpty())
+        row.setText(0, row.text(0) + trailing.join(QString{}));
+    if (row.data(0, CallDestinationRole).isValid())
+        row.setText(0, row.data(0, CallDestinationRole).toString() + QStringLiteral(" = ") + row.text(0));
     formatCell(row, 0, CellKind::Action, glyph, label, code);
     if (row.data(0, OperandRole).isValid())
         row.setToolTip(0, row.text(0) + '\n' + QObject::tr("Double-click to edit the value inline."));
+    else if (std::holds_alternative<RunScenes>(action.content) || std::holds_alternative<GoToScene>(action.content))
+        row.setToolTip(0, row.text(0) + '\n' + QObject::tr("Double-click to open the target scene."));
     if (initializer) {
         const bool empty = emptyString(*initializer);
         row.setText(0, row.text(0) + (empty ? QObject::tr(" <empty>") :
@@ -723,6 +1066,7 @@ private:
         sheet_.refresh(selection.empty() ? std::string_view{} : selection.back());
         sheet_.restoreSelection(selection);
         emit sheet_.blockSelected();
+        emit sheet_.documentChanged();
     }
 
     Sheet& sheet_;
@@ -733,24 +1077,29 @@ private:
 };
 
 Sheet::Sheet(QString path, Document document, Theme theme, QWidget* parent)
-    : QWidget(parent), path_(std::move(path)), document_(std::move(document)), theme_(theme),
+    : QWidget(parent), path_(std::move(path)), diskRevision_(fileRevision(path_)), document_(std::move(document)), theme_(theme),
       tree_(new SheetTree(theme_, *this))
 {
-    auto* layout = new QVBoxLayout(this);
+    auto* layout = new QHBoxLayout(this);
     setObjectName("sheetPage");
     layout->setContentsMargins(17, 8, 20, 8);
-    layout->addWidget(tree_);
+    layout->setSpacing(0);
+    layout->addWidget(static_cast<SheetTree*>(tree_)->gutterWidget());
+    layout->addWidget(tree_, 1);
     tree_->setObjectName("eventSheet");
     tree_->setHeaderLabel(tr("Event sheet"));
     tree_->header()->setSectionResizeMode(QHeaderView::Interactive);
     tree_->setHeaderHidden(true);
     tree_->header()->setStretchLastSection(true);
-    tree_->setItemDelegate(new SheetDelegate(*tree_, theme_));
+    tree_->setItemDelegate(new SheetDelegate(*tree_, theme_, editorPreferences_, argumentHints_, expressionHints_));
     tree_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     tree_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     tree_->setSelectionBehavior(QAbstractItemView::SelectItems);
     tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     tree_->setIndentation(eventIndent);
+    auto sheetFont = tree_->font();
+    sheetFont.setPixelSize(editorPreferences_.textSize);
+    tree_->setFont(sheetFont);
     connect(tree_->selectionModel(), &QItemSelectionModel::currentChanged, this, &Sheet::blockSelected);
     tree_->setDragEnabled(true);
     tree_->setAcceptDrops(true);
@@ -761,9 +1110,24 @@ Sheet::Sheet(QString path, Document document, Theme theme, QWidget* parent)
     connect(tree_, &QWidget::customContextMenuRequested, this, &Sheet::showContextMenu);
     connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
         const auto id = item->data(column, Qt::UserRole).toString().toStdString();
+        if (const auto* block = findBlock(document_, id)) {
+            if (const auto* run = std::get_if<RunScenes>(&block->content)) {
+                emit openSceneRequested(display(run->initial));
+                return;
+            }
+            if (const auto* go = std::get_if<GoToScene>(&block->content)) {
+                emit openSceneRequested(display(go->target));
+                return;
+            }
+        }
         if (editingLocked_)
             return;
         if (id.empty()) {
+            if (item->data(column, SceneParameterRole).isValid()) {
+                tree_->setCurrentItem(item, column);
+                emit sceneParametersRequested();
+                return;
+            }
             const auto owner = item->data(column, TypeMemberOwnerRole).toString();
             if (!owner.isEmpty()) {
                 selectBlock(owner.toStdString());
@@ -772,6 +1136,7 @@ Sheet::Sheet(QString path, Document document, Theme theme, QWidget* parent)
             return;
         }
         if (!item->data(column, OperandRole).isValid()) {
+            selectBlock(id);
             emit editRequested();
             return;
         }
@@ -782,15 +1147,11 @@ Sheet::Sheet(QString path, Document document, Theme theme, QWidget* parent)
                 if (selectedId() != id)
                     return;
                 auto content = selectedBlock()->content;
-                auto value = expression.toStdString();
-                if (auto* collection = std::get_if<CollectionUpdate>(&content))
-                    collection->value = std::move(value);
-                else if (auto* update = std::get_if<SetVariable>(&content))
-                    update->value = std::move(value);
-                else if (auto* assignment = std::get_if<SetGlobal>(&content))
-                    assignment->value = std::move(value);
-                editBlock(std::move(content));
-            });
+                if (auto* operand = expressionOperand(content)) {
+                    *operand = expression.toStdString();
+                    editBlock(std::move(content));
+                }
+            }, editorPreferences_);
     });
     connect(tree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
         const auto event = item->data(column, AddActionTargetRole).toString();
@@ -800,6 +1161,10 @@ Sheet::Sheet(QString path, Document document, Theme theme, QWidget* parent)
             + QPoint(tree_->columnViewportPosition(column), 0);
         selectBlock(event.toStdString());
         QMenu menu(this);
+        if (const auto* container = selectedBlock(); container && std::holds_alternative<Match>(container->content)) {
+            insertLibrary(libraryToken(BlockKind::Case));
+            return;
+        }
         addActionMenu(menu);
         menu.exec(tree_->viewport()->mapToGlobal(position));
     });
@@ -847,6 +1212,25 @@ const Block* Sheet::selectedBlock() const
     return findBlock(document_, selectedId());
 }
 
+const Parameter* Sheet::selectedSceneParameter(std::string* owner) const
+{
+    const auto* item = tree_->currentItem();
+    if (!item)
+        return nullptr;
+    const auto parameter = item->data(0, SceneParameterRole);
+    if (!parameter.isValid())
+        return nullptr;
+    const auto id = item->data(0, TypeMemberOwnerRole).toString().toStdString();
+    const auto* block = findBlock(document_, id);
+    const auto* scene = block ? std::get_if<Scene>(&block->content) : nullptr;
+    const auto index = parameter.toUInt();
+    if (!scene || index >= scene->parameters.size())
+        return nullptr;
+    if (owner)
+        *owner = id;
+    return &scene->parameters[index];
+}
+
 const Block* Sheet::selectedContainer() const
 {
     return selectedEvent(document_.blocks, selectedId());
@@ -869,6 +1253,29 @@ bool Sheet::dropBlock(std::string_view source, std::string_view target, Placemen
 
 bool Sheet::dropLibrary(QStringView token, std::string_view target, Placement placement, bool preview)
 {
+    if (token.startsWith(u"operator:") && !editingLocked_) {
+        const auto* block = findBlock(document_, target);
+        const auto* value = block ? expressionOperand(block->content) : nullptr;
+        if (!value)
+            return false;
+        const auto seed = expressionWithOperator(token.sliced(9), display(*value));
+        if (seed.isEmpty())
+            return false;
+        if (!preview) {
+            const auto id = std::string(target);
+            selectBlock(id);
+            const auto anchor = tree_->viewport()->mapToGlobal(tree_->visualItemRect(tree_->currentItem()).bottomLeft());
+            editInlineExpression(this, anchor, theme_, seed, inlineChoices_, inlineCalls_, [this, id](const QString& expression) {
+                auto after = document_;
+                if (auto* selected = findBlock(after, id))
+                    if (auto* operand = expressionOperand(selected->content)) {
+                        *operand = expression.toStdString();
+                        change(std::move(after), id, tr("Insert expression operator"));
+                    }
+            }, editorPreferences_);
+        }
+        return true;
+    }
     if (!libraryFactory_ || editingLocked_)
         return false;
     auto entry = libraryFactory_(token, target, false);
@@ -880,7 +1287,7 @@ bool Sheet::dropLibrary(QStringView token, std::string_view target, Placement pl
             placement = Placement::After;
     }
     const auto id = storage::newId();
-    auto checked = flow::insertBlock(document_, Block{id, std::move(entry->content), {}, {}},
+    auto checked = flow::insertBlock(document_, newLibraryBlock(id, std::move(entry->content)),
         entry->condition, target, placement);
     if (!checked || preview)
         return checked.has_value();
@@ -888,14 +1295,14 @@ bool Sheet::dropLibrary(QStringView token, std::string_view target, Placement pl
     entry = libraryFactory_(token, target, true);
     if (!entry)
         return false;
-    auto inserted = flow::insertBlock(document_, Block{id, std::move(entry->content), {}, {}},
+    auto inserted = flow::insertBlock(document_, newLibraryBlock(id, std::move(entry->content)),
         entry->condition, target, placement);
     if (!inserted) {
         emit message(display(inserted.error()));
         return false;
     }
     change(std::move(*inserted), id, tr("Insert block"));
-    emit libraryInserted();
+    emit libraryInserted(token.toString());
     return true;
 }
 
@@ -904,6 +1311,11 @@ void Sheet::insertLibrary(QStringView token)
     if (!libraryFactory_ || editingLocked_)
         return;
     const auto previous = selectedId();
+    if (token.startsWith(u"operator:")) {
+        if (!dropLibrary(token, previous, Placement::Inside, false))
+            emit message(tr("Select a block that has an expression, or drop the operator onto its row."));
+        return;
+    }
     auto entry = libraryFactory_(token, previous, true);
     if (!entry)
         return;
@@ -912,7 +1324,7 @@ void Sheet::insertLibrary(QStringView token)
     else
         addBlock(std::move(entry->content));
     if (selectedId() != previous)
-        emit libraryInserted();
+        emit libraryInserted(token.toString());
 }
 
 void Sheet::selectBlock(std::string_view id)
@@ -955,37 +1367,76 @@ void Sheet::refresh(std::string_view selection)
         const auto* routine = std::get_if<Routine>(&block.content);
         if (std::holds_alternative<Compare>(block.content)) {
             showCondition(row, block);
+        } else if (const auto* match = std::get_if<Match>(&block.content)) {
+            row.setText(0, tr("Match %1").arg(display(match->subject)));
+            formatCell(row, 0, CellKind::Event, Icon::Compare, tr("Match"));
+            row.setData(0, OperandRole, display(match->subject));
+        } else if (const auto* arm = std::get_if<MatchArm>(&block.content)) {
+            const auto caption = arm->pattern == "_" ? tr("Otherwise") : tr("Case %1").arg(display(arm->pattern));
+            const auto binding = arm->binding.empty() ? QString{} : QStringLiteral("(%1)").arg(display(arm->binding));
+            row.setText(0, binding.isEmpty() ? caption : caption + ' ' + binding);
+            formatCell(row, 0, CellKind::Event, Icon::Compare, caption, binding);
+        } else if (const auto* condition = std::get_if<If>(&block.content)) {
+            row.setText(0, tr("If %1").arg(display(condition->test)));
+            formatCell(row, 0, CellKind::Event, Icon::Compare, tr("If"));
+            row.setData(0, OperandRole, display(condition->test));
         } else if (const auto* alternative = std::get_if<ElseIf>(&block.content)) {
             row.setText(0, tr("Else If %1").arg(display(alternative->test)));
-            formatCell(row, 0, CellKind::Event, Icon::Compare, tr("Else If"), display(alternative->test));
+            formatCell(row, 0, CellKind::Event, Icon::Compare, tr("Else If"));
+            row.setData(0, OperandRole, display(alternative->test));
         } else if (std::holds_alternative<Else>(block.content)) {
             row.setText(0, tr("Else"));
             formatCell(row, 0, CellKind::Event, Icon::Compare, row.text(0));
         } else if (const auto* loop = std::get_if<Repeat>(&block.content)) {
             row.setText(0, tr("Repeat %1").arg(display(loop->count)));
-            formatCell(row, 0, CellKind::Event, Icon::Redo, tr("Repeat"), display(loop->count));
+            formatCell(row, 0, CellKind::Event, Icon::Redo, tr("Repeat"));
+            row.setData(0, OperandRole, display(loop->count));
         } else if (const auto* loop = std::get_if<ForRange>(&block.content)) {
             const auto code = tr("%1 from %2 through %3  ·  step %4").arg(
                 display(loop->index), display(loop->start), display(loop->end), display(loop->step));
             row.setText(0, tr("For %1").arg(code));
-            formatCell(row, 0, CellKind::Event, Icon::Redo, tr("For"), code);
+            formatCell(row, 0, CellKind::Event, Icon::Redo, tr("For"), tr("%1 from").arg(display(loop->index)));
+            row.setData(0, OperandRole, display(loop->start));
+            row.setData(0, TrailingOperandsRole, QStringList{tr("through "), display(loop->end), tr("step "), display(loop->step)});
         } else if (const auto* loop = std::get_if<While>(&block.content)) {
             row.setText(0, tr("While %1").arg(display(loop->test)));
-            formatCell(row, 0, CellKind::Event, Icon::Redo, tr("While"), display(loop->test));
+            formatCell(row, 0, CellKind::Event, Icon::Redo, tr("While"));
+            row.setData(0, OperandRole, display(loop->test));
         } else if (const auto* each = std::get_if<ForEach>(&block.content)) {
             const auto binding = each->index.empty() ? display(each->item) :
                 QStringLiteral("%1, %2").arg(display(each->item), display(each->index));
             const auto code = tr("%1 in %2").arg(binding, display(each->collection));
             row.setText(0, tr("For Each %1").arg(code));
-            formatCell(row, 0, CellKind::Event, Icon::Redo, tr("For Each"), code);
+            formatCell(row, 0, CellKind::Event, Icon::Redo, tr("For Each"), tr("%1 in").arg(binding));
+            row.setData(0, OperandRole, display(each->collection));
+        } else if (const auto* scene = std::get_if<Scene>(&block.content)) {
+            row.setText(0, document_.kind == SheetKind::Scene ? display(scene->name) : tr("Scene %1").arg(display(scene->name)));
+            formatCell(row, 0, CellKind::Event, Icon::Panels, row.text(0),
+                scene->result == DeclaredType{Type::Void} ? QString{} : QStringLiteral("→ %1").arg(display(typeName(scene->result))));
+        } else if (const auto* phase = std::get_if<ScenePhase>(&block.content)) {
+            const auto glyph = *phase == ScenePhase::Enter ? Icon::Flag : *phase == ScenePhase::Update ? Icon::Redo :
+                *phase == ScenePhase::Draw ? Icon::Inspect : *phase == ScenePhase::Suspend ? Icon::Pause :
+                *phase == ScenePhase::Resume ? Icon::Run : Icon::Undo;
+            row.setText(0, tr(scenePhaseName(*phase)));
+            formatCell(row, 0, CellKind::Event, glyph, row.text(0));
+        } else if (std::holds_alternative<Defer>(block.content)) {
+            row.setText(0, tr("Defer"));
+            formatCell(row, 0, CellKind::Event, Icon::Undo, row.text(0));
         } else if (const auto* group = std::get_if<Group>(&block.content)) {
             row.setText(0, display(group->name));
             formatCell(row, 0, CellKind::Event, Icon::Folder, row.text(0));
+        } else if (const auto* test = std::get_if<TestCase>(&block.content)) {
+            row.setText(0, tr("Test %1").arg(display(test->name)));
+            formatCell(row, 0, CellKind::Event, Icon::Flag, tr("Test"), display(test->name));
         } else if (routine) {
-            const auto title = routine->owner.empty() ? tr("Function %1").arg(display(routine->name))
-                : tr("Method %1.%2").arg(display(routine->owner), display(routine->name));
-            row.setText(0, title);
-            formatCell(row, 0, CellKind::Event, Icon::File, title,
+            const auto title = !routine->nativeSymbol.empty() ? tr("Native Function %1").arg(display(routine->name))
+                : routine->owner.empty() ? tr("Function %1").arg(display(routine->name))
+                : (routine->role == Routine::Role::Constructor ? tr("Constructor %1.%2") :
+                   routine->role == Routine::Role::Property ? tr("Property %1.%2") : tr("Method %1.%2"))
+                    .arg(display(routine->owner), display(routine->name));
+            const auto genericTitle = title + typeParameterSuffix(routine->typeParameters);
+            row.setText(0, genericTitle);
+            formatCell(row, 0, CellKind::Event, Icon::Function, genericTitle,
                 QStringLiteral("→ %1").arg(display(typeName(routine->result))));
         } else {
             row.setText(0, tr("On Application Start"));
@@ -993,12 +1444,25 @@ void Sheet::refresh(std::string_view selection)
         }
         if (!std::holds_alternative<Compare>(block.content))
             markBehavior(row, block);
-        if (routine) {
-            for (const auto& parameter : routine->parameters) {
+        const auto* scene = std::get_if<Scene>(&block.content);
+        if (routine || scene) {
+            const auto& parameters = routine ? routine->parameters : scene->parameters;
+            for (unsigned index = 0; index < parameters.size(); ++index) {
                 auto* child = new QTreeWidgetItem(&row);
-                child->setText(0, parameterText(parameter));
+                child->setText(0, parameterText(parameters[index]));
+                if (scene) {
+                    child->setData(0, TypeMemberOwnerRole, display(block.id));
+                    child->setData(0, SceneParameterRole, index);
+                    child->setToolTip(0, tr("Scene entry parameter. Double-click to edit entry parameters."));
+                }
                 formatCell(*child, 0, CellKind::Declaration, Icon::Text, {}, child->text(0));
+                child->setFlags(child->flags() & ~Qt::ItemIsDragEnabled);
             }
+        }
+        if (routine && !routine->nativeSymbol.empty()) {
+            row.setToolTip(0, tr("C symbol %1").arg(display(routine->nativeSymbol)));
+            row.setExpanded(!collapsed.contains(display(block.id)));
+            return;
         }
         for (const auto& condition : block.conditions) {
             auto* child = new QTreeWidgetItem(&row);
@@ -1008,7 +1472,7 @@ void Sheet::refresh(std::string_view selection)
         for (const auto& statement : block.children) {
             auto* child = new QTreeWidgetItem(&row);
             if (isAction(statement)) {
-                showAction(*child, statement);
+                showAction(*child, statement, argumentHints_, callParameters_.value(display(statement.id)));
                 child->setData(0, EventNumberRole, ++eventNumber);
             } else if (const auto* comment = std::get_if<Comment>(&statement.content)) {
                 tag(*child, statement.id);
@@ -1019,8 +1483,12 @@ void Sheet::refresh(std::string_view selection)
                 self(self, *child, statement);
             }
         }
+        if (std::holds_alternative<Scene>(block.content)) {
+            row.setExpanded(!collapsed.contains(display(block.id)));
+            return;
+        }
         auto* link = new QTreeWidgetItem(&row);
-        link->setText(0, tr("+ Add action"));
+        link->setText(0, std::holds_alternative<Match>(block.content) ? tr("+ Add case") : tr("+ Add action"));
         link->setData(0, KindRole, static_cast<int>(CellKind::AddAction));
         link->setData(0, LabelRole, link->text(0));
         link->setData(0, AddActionTargetRole, display(block.id));
@@ -1032,12 +1500,13 @@ void Sheet::refresh(std::string_view selection)
         auto* row = new QTreeWidgetItem(&owner);
         row->setText(0, type.isEmpty() ? name : QStringLiteral("%1: %2").arg(name, type));
         row->setData(0, TypeMemberOwnerRole, display(id));
+        row->setData(0, TypeMemberNameRole, name);
         row->setFlags(row->flags() & ~Qt::ItemIsDragEnabled);
         formatCell(*row, 0, CellKind::Declaration, type.isEmpty() ? Icon::Number : Icon::Text, name, type);
     };
     const auto localOwner = [this](const Block& block) -> const Record* {
         const auto* method = std::get_if<Routine>(&block.content);
-        if (document_.kind != SheetKind::Types || !method || method->owner.empty())
+        if (document_.kind == SheetKind::Flow || !method || method->owner.empty())
             return nullptr;
         for (const auto& candidate : document_.blocks)
             if (const auto* definition = std::get_if<Record>(&candidate.content); definition && definition->name == method->owner)
@@ -1055,10 +1524,11 @@ void Sheet::refresh(std::string_view selection)
             row->setBackground(0, colors(theme_).comment);
             formatCell(*row, 0, CellKind::Comment, Icon::Comment, row->text(0));
         } else if (const auto* global = std::get_if<Global>(&block.content)) {
-            row->setText(0, tr("Global %1   %2").arg(display(typeName(global->type)), display(global->name)));
+            const auto prefix = global->constant ? tr("Global constant %1") : tr("Global %1");
+            row->setText(0, (prefix + "   %2").arg(display(typeName(global->type)), display(global->name)));
             const bool empty = emptyString(*global);
             const auto initializer = empty ? tr("<empty>") : display(global->initializer);
-            formatCell(*row, 0, CellKind::Declaration, Icon::Globe, tr("Global %1").arg(display(typeName(global->type))),
+            formatCell(*row, 0, CellKind::Declaration, Icon::Globe, prefix.arg(display(typeName(global->type))),
                        display(global->name));
             row->setFirstColumnSpanned(true);
             row->setData(0, InitializerRole, display(global->initializer));
@@ -1066,29 +1536,57 @@ void Sheet::refresh(std::string_view selection)
             row->setText(0, row->text(0) + (empty ? QStringLiteral(" ") : QStringLiteral(" = ")) + initializer);
             row->setToolTip(0, row->text(0));
         } else if (const auto* record = std::get_if<Record>(&block.content)) {
-            const auto label = record->byValue ? tr("Value Struct %1").arg(display(record->name))
-                                               : tr("Struct %1").arg(display(record->name));
+            const auto name = display(record->name) + typeParameterSuffix(record->typeParameters);
+            const auto label = (record->byValue ? tr("Value Struct %1") : tr("Struct %1")).arg(name);
             row->setText(0, label);
             formatCell(*row, 0, CellKind::Declaration, Icon::Panels, label);
             row->setFirstColumnSpanned(true);
-            for (const auto& field : record->fields)
-                showTypeMember(*row, block.id, display(field.name), display(typeName(field.type)));
+            for (const auto& contract : record->interfaces)
+                showTypeMember(*row, block.id, tr("Implements %1").arg(display(contract)));
+            for (const auto& field : record->fields) {
+                auto value = display(typeName(field.type));
+                if (field.initializer)
+                    value += QStringLiteral(" = ") + display(*field.initializer);
+                showTypeMember(*row, block.id, display(field.name), value);
+            }
             for (const auto& method : document_.blocks)
                 if (localOwner(method) == record)
                     showEvent(showEvent, *new QTreeWidgetItem(row), method);
+            row->setExpanded(!collapsed.contains(display(block.id)));
+        } else if (const auto* contract = std::get_if<Interface>(&block.content)) {
+            const auto label = tr("Interface %1").arg(display(contract->name));
+            row->setText(0, label);
+            row->setFirstColumnSpanned(true);
+            formatCell(*row, 0, CellKind::Declaration, Icon::Panels, label);
+            for (const auto& member : contract->members) {
+                QStringList parameters;
+                for (const auto& parameter : member.parameters)
+                    parameters.push_back(parameterText(parameter));
+                const auto declaration = member.property ? display(member.name) :
+                    QStringLiteral("%1(%2)").arg(display(member.name), parameters.join(", "));
+                showTypeMember(*row, block.id, declaration, display(typeName(member.result)));
+            }
             row->setExpanded(!collapsed.contains(display(block.id)));
         } else if (const auto* enumeration = std::get_if<Enum>(&block.content)) {
             const auto label = tr("Enum %1").arg(display(enumeration->name));
             row->setText(0, label);
             row->setFirstColumnSpanned(true);
             formatCell(*row, 0, CellKind::Declaration, Icon::Panels, label);
-            for (const auto& member : enumeration->members)
-                showTypeMember(*row, block.id, display(member));
+            for (std::size_t i = 0; i < enumeration->members.size(); ++i) {
+                const auto value = enumeration->values.empty() ? std::nullopt : enumeration->values[i];
+                auto member = display(enumeration->members[i]);
+                if (value)
+                    member += QStringLiteral(" = %1").arg(*value);
+                showTypeMember(*row, block.id, member);
+            }
             row->setExpanded(!collapsed.contains(display(block.id)));
         } else {
             showEvent(showEvent, *row, block);
+            continue;
         }
+        markBehavior(*row, block);
     }
+    static_cast<SheetTree*>(tree_)->setGutterLineCount(eventNumber);
     updateDebugMarkers();
     selectBlock(selection);
     if (selection.empty())
@@ -1112,17 +1610,20 @@ void Sheet::toggleBreakpoint(const QString& block)
     emit breakpointChanged(block, enabled);
 }
 
-void Sheet::setBreakpoints(QSet<QString> blocks)
+void Sheet::setBreakpoints(QSet<QString> blocks, QSet<QString> disabled, QSet<QString> logpoints)
 {
     breakpoints_ = std::move(blocks);
+    mutedBreakpoints_ = std::move(disabled);
+    logpoints_ = std::move(logpoints);
     updateDebugMarkers();
 }
 
-void Sheet::setExecutionBlock(QString block)
+void Sheet::setExecutionBlock(QString block, bool breakpoint)
 {
-    if (executionBlock_ == block)
+    if (executionBlock_ == block && executionBreakpoint_ == breakpoint)
         return;
     executionBlock_ = std::move(block);
+    executionBreakpoint_ = breakpoint;
     updateDebugMarkers();
 }
 
@@ -1134,20 +1635,106 @@ void Sheet::setEditingLocked(bool locked)
     tree_->viewport()->setAcceptDrops(!locked);
 }
 
+void Sheet::setLiveDiagnostic(const QString& block, const QString& message, const QVariant& expression)
+{
+    for (QTreeWidgetItemIterator it(tree_); *it; ++it) {
+        auto* row = *it;
+        const auto old = row->data(0, DiagnosticRole);
+        if (old.isValid()) {
+            auto tip = row->toolTip(0);
+            const auto suffix = '\n' + old.toString();
+            if (tip.endsWith(suffix))
+                tip.chop(suffix.size());
+            row->setToolTip(0, tip);
+            row->setData(0, DiagnosticRole, {});
+            row->setData(0, DiagnosticExpressionRole, {});
+        }
+        if (!block.isEmpty() && row->data(0, Qt::UserRole).toString() == block) {
+            row->setData(0, DiagnosticRole, message);
+            row->setData(0, DiagnosticExpressionRole, expression);
+            row->setToolTip(0, row->toolTip(0) + '\n' + message);
+        }
+    }
+}
+
 void Sheet::updateDebugMarkers()
 {
     for (QTreeWidgetItemIterator it(tree_); *it; ++it) {
         const auto id = (*it)->data(0, Qt::UserRole).toString();
         (*it)->setData(0, BreakpointRole, breakpoints_.contains(id));
-        (*it)->setData(0, ExecutionRole, !id.isEmpty() && id == executionBlock_);
+        (*it)->setData(0, MutedBreakpointRole, mutedBreakpoints_.contains(id));
+        (*it)->setData(0, LogpointRole, logpoints_.contains(id));
+        const bool active = !id.isEmpty() && id == executionBlock_;
+        (*it)->setData(0, ExecutionRole, active);
+        (*it)->setData(0, ExecutionBreakpointRole, active && executionBreakpoint_);
     }
     tree_->viewport()->update();
+    static_cast<SheetTree*>(tree_)->updateGutter();
 }
 
 void Sheet::setInlineChoices(QStringList choices, std::vector<CallChoices> callChoices)
 {
     inlineChoices_ = std::move(choices);
     inlineCalls_ = std::move(callChoices);
+}
+
+void Sheet::setCallSignatures(std::span<const ResolvedCall> calls,
+    std::shared_ptr<const ExpressionArgumentHints> expressionHints)
+{
+    QHash<QString, QStringList> parameters;
+    for (const auto& call : calls) {
+        if (call.location.documentId != document_.id)
+            continue;
+        QStringList names;
+        for (const auto& parameter : call.parameters)
+            names.push_back(display(parameter.name));
+        parameters.insert(display(call.location.blockId), std::move(names));
+    }
+    const bool expressionLabelsChanged = !expressionHints_ || *expressionHints_ != *expressionHints;
+    expressionHints_ = std::move(expressionHints);
+    if (callParameters_ != parameters) {
+        callParameters_ = std::move(parameters);
+        refreshCallLabels();
+    } else if (expressionLabelsChanged) {
+        tree_->doItemsLayout();
+        tree_->viewport()->update();
+    }
+}
+
+void Sheet::setArgumentHints(ArgumentHints hints)
+{
+    if (argumentHints_ == hints)
+        return;
+    argumentHints_ = hints;
+    refreshCallLabels();
+}
+
+void Sheet::refreshCallLabels()
+{
+    for (QTreeWidgetItemIterator it(tree_); *it; ++it) {
+        auto& row = **it;
+        const auto id = row.data(0, Qt::UserRole).toString();
+        if (const auto* action = findBlock(document_, id.toStdString()); action &&
+            (std::holds_alternative<Invoke>(action->content) || std::holds_alternative<ConsolePrint>(action->content)))
+            showAction(row, *action, argumentHints_, callParameters_.value(id));
+    }
+    tree_->doItemsLayout();
+    tree_->viewport()->update();
+}
+
+void Sheet::setEditorPreferences(EditorPreferences preferences)
+{
+    if (editorPreferences_ == preferences)
+        return;
+    if (editorPreferences_.textSize != preferences.textSize) {
+        auto font = tree_->font();
+        font.setPixelSize(preferences.textSize);
+        tree_->setFont(font);
+    }
+    editorPreferences_ = preferences;
+    tree_->doItemsLayout();
+    tree_->viewport()->update();
+    static_cast<SheetTree*>(tree_)->updateGutter();
 }
 
 void Sheet::setTheme(Theme theme)
@@ -1166,12 +1753,23 @@ void Sheet::change(Document after, std::string selection, const QString& descrip
     change(std::move(after), std::move(ids), description);
 }
 
+void Sheet::applyExtraction(Document document, std::string selection)
+{
+    change(std::move(document), std::move(selection), tr("Extract Function"));
+}
+
 void Sheet::change(Document after, std::vector<std::string> selection, const QString& description)
 {
     if (after == document_)
         return;
     if (editingLocked_) {
         emit message(tr("Stop debugging to edit the sheet."));
+        return;
+    }
+    if (after.kind == SheetKind::Flow && std::ranges::any_of(after.blocks, [&](const Block& block) {
+            return std::holds_alternative<Scene>(block.content) && !findBlock(document_, block.id);
+        })) {
+        emit message(tr("Choose Project → Add Scene."));
         return;
     }
     if (const auto result = validate(after); !result) {
@@ -1181,35 +1779,154 @@ void Sheet::change(Document after, std::vector<std::string> selection, const QSt
     history_.push(new SheetEdit(*this, std::move(after), std::move(selection), description));
 }
 
+QAction* Sheet::addLibraryAction(QMenu& menu, const QIcon& glyph, const QString& title, const QString& token)
+{
+    auto* action = menu.addAction(glyph, title, this, [this, token] { insertLibrary(token); });
+    action->setData(token);
+    return action;
+}
+
 void Sheet::addActionMenu(QMenu& menu)
 {
-    auto* standard = new QMenu(tr("Standard Library"), &menu);
-    standard->setIcon(icon(Icon::File));
-    QHash<QString, QMenu*> sections;
-    for (const auto& entry : libraryBlocks()) {
-        if (!entry.action)
-            continue;
-        auto* group = &menu;
-        if (entry.standard) {
-            const auto title = tr(entry.category);
-            auto*& section = sections[title];
-            if (!section)
-                section = standard->addMenu(title);
-            group = section;
-        }
-        group->addAction(icon(entry.glyph), tr(entry.title), this, [this, kind = entry.kind] {
-            if (libraryFactory_)
-                insertLibrary(libraryToken(kind));
-            else if (auto content = makeBlock(kind))
-                addBlock(std::move(*content));
-        });
+    const auto scope = symbolsAt(std::span(&document_, 1), document_.id, selectedId());
+    const auto available = [&](BlockKind kind) {
+        if (isTestingBlock(kind))
+            return document_.kind == SheetKind::Tests && kind != BlockKind::Test;
+        if (kind == BlockKind::Break || kind == BlockKind::Continue)
+            return scope.inLoop;
+        if (kind == BlockKind::RunScenes)
+            return scope.inApplication;
+        if (kind == BlockKind::GoToScene || kind == BlockKind::StopScenes ||
+            kind == BlockKind::PushScene || kind == BlockKind::PopScene)
+            return scope.scenePhase == ScenePhase::Enter || scope.scenePhase == ScenePhase::Update;
+        if (kind == BlockKind::StartSceneTimer || kind == BlockKind::CancelSceneTimer)
+            return scope.scenePhase.has_value();
+        return (kind != BlockKind::Return && kind != BlockKind::Unwrap) || scope.inRoutine;
+    };
+    const auto addBlockEntry = [&](QMenu& group, const LibraryBlock& entry) {
+        const auto title = tr(entry.title);
+        if (libraryFactory_)
+            addLibraryAction(group, icon(entry.glyph), title, libraryToken(entry.kind));
+        else
+            group.addAction(icon(entry.glyph), title, this, [this, kind = entry.kind] {
+                if (auto content = makeBlock(kind))
+                    addBlock(std::move(*content));
+            });
+    };
+    auto* standard = menu.addMenu(icon(Icon::File), tr("Standard Library"));
+    auto* more = new QMenu(tr("More Blocks"), &menu);
+    QHash<QString, QMenu*> standardSections;
+    QHash<QString, QMenu*> blockSections;
+    if (document_.kind == SheetKind::Tests) {
+        auto* assertions = menu.addMenu(icon(Icon::Compare), tr("Assertions"));
+        for (const auto& entry : libraryBlocks())
+            if (isTestingBlock(entry.kind) && entry.action)
+                addBlockEntry(*assertions, entry);
     }
-    emit populateCallActions(menu, *standard);
-    menu.addMenu(standard);
+    const BlockKind common[]{BlockKind::If, BlockKind::Match, BlockKind::Local, BlockKind::Set,
+        BlockKind::Repeat, BlockKind::While, BlockKind::ForEach, BlockKind::Return, BlockKind::Continue, BlockKind::Break,
+        BlockKind::RunScenes, BlockKind::GoToScene, BlockKind::StopScenes};
+    const auto blocks = libraryBlocks();
+    for (const auto& entry : libraryBlocks()) {
+        const bool frequentlyNeeded = std::ranges::find(common, entry.kind) != std::end(common);
+        const bool nestable = entry.kind == BlockKind::For || entry.kind == BlockKind::SubEvent ||
+            entry.kind == BlockKind::HasValue || entry.kind == BlockKind::IsOk || entry.kind == BlockKind::Defer;
+        if (isTestingBlock(entry.kind) || (!entry.action && !frequentlyNeeded && !nestable) || !available(entry.kind))
+            continue;
+        const auto category = tr(entry.category);
+        auto*& group = (entry.standard ? standardSections : blockSections)[category];
+        if (!group)
+            group = (entry.standard ? standard : more)->addMenu(category);
+        addBlockEntry(*group, entry);
+    }
+    emit populateCallActions(menu, *standard, *more);
+    menu.addSeparator();
+    for (const auto kind : common) {
+        const auto entry = std::ranges::find(blocks, kind, &LibraryBlock::kind);
+        if (available(kind) && entry != blocks.end())
+            addBlockEntry(menu, *entry);
+    }
+    menu.addMenu(more);
+
+    const QSettings settings;
+    if (!settings.value("blockMenu/personalized", true).toBool())
+        return;
+    const auto counts = settings.value("blockMenu/usage").toMap();
+    struct UsedBlock {
+        QAction* action;
+        qulonglong count;
+    };
+    std::vector<UsedBlock> ranked;
+    QSet<QString> seen;
+    const auto collect = [&](const auto& self, const QMenu& source) -> void {
+        for (auto* action : source.actions()) {
+            if (auto* submenu = action->menu()) {
+                self(self, *submenu);
+            } else if (const auto token = action->data().toString(); !token.isEmpty() && !seen.contains(token)) {
+                seen.insert(token);
+                if (const auto count = counts.value(token).toULongLong(); count > 0)
+                    ranked.push_back({action, count});
+            }
+        }
+    };
+    collect(collect, menu);
+    std::ranges::sort(ranked, [](const UsedBlock& first, const UsedBlock& second) {
+        if (first.count != second.count)
+            return first.count > second.count;
+        return first.action->data().toString() < second.action->data().toString();
+    });
+    if (ranked.empty())
+        return;
+    menu.addSection(tr("Most Used"));
+    for (const auto& block : ranked | std::views::take(10))
+        addLibraryAction(menu, block.action->icon(), block.action->text(), block.action->data().toString());
+}
+
+void Sheet::loadRefactoredDocument(Document document)
+{
+    const auto selection = selectedId();
+    document_ = std::move(document);
+    diskRevision_ = fileRevision(path_);
+    history_.clear();
+    refresh(selection);
+    emit blockSelected();
+    emit documentChanged();
 }
 
 void Sheet::showContextMenu(const QPoint& position)
 {
+    const auto addSymbolActions = [this](QMenu& menu, const QString& block, const QString& field) {
+        menu.addAction(tr("Find References…"), this, [this, block, field] { emit symbolRefactorRequested(block, field, false); });
+        menu.addAction(field.isEmpty() ? tr("Rename Routine…") : tr("Rename Field…"), this,
+            [this, block, field] { emit symbolRefactorRequested(block, field, true); });
+    };
+    const auto addBindingActions = [this](QMenu& menu, const QString& block, const QString& parameter) {
+        menu.addAction(tr("Find References…"), this, [this, block, parameter] {
+            emit bindingRefactorRequested(block, parameter, false);
+        });
+        menu.addAction(parameter.isEmpty() ? tr("Rename Local…") : tr("Rename Parameter…"), this, [this, block, parameter] {
+            emit bindingRefactorRequested(block, parameter, true);
+        });
+    };
+    if (auto* row = tree_->itemAt(position); row && !editingLocked_) {
+        if (row->data(0, SceneParameterRole).isValid()) {
+            tree_->setCurrentItem(row);
+            QMenu menu(this);
+            menu.addAction(icon(Icon::Text), tr("Edit Entry Parameters…"), this, [this] { emit sceneParametersRequested(); });
+            if (const auto* parameter = selectedSceneParameter())
+                addBindingActions(menu, row->data(0, TypeMemberOwnerRole).toString(), display(parameter->name));
+            menu.exec(tree_->viewport()->mapToGlobal(position));
+            return;
+        }
+        const auto owner = row->data(0, TypeMemberOwnerRole).toString();
+        if (const auto* definition = findBlock(document_, owner.toStdString());
+            definition && std::holds_alternative<Record>(definition->content)) {
+            QMenu menu(this);
+            addSymbolActions(menu, owner, row->data(0, TypeMemberNameRole).toString());
+            menu.exec(tree_->viewport()->mapToGlobal(position));
+            return;
+        }
+    }
     if (auto* item = tree_->itemAt(position)) {
         const int column = qMax(0, tree_->columnAt(position.x()));
         if (item->data(column, Qt::UserRole).isValid())
@@ -1223,13 +1940,35 @@ void Sheet::showContextMenu(const QPoint& position)
     }
 
     QMenu menu(this);
+    if (const auto* item = tree_->currentItem(); selectedBlock() && item) {
+        QStringList expressions;
+        for (const auto role : {OperandRole, InitializerRole})
+            if (const auto value = item->data(0, role); value.isValid())
+                expressions.push_back(value.toString());
+        const auto trailing = item->data(0, TrailingOperandsRole).toStringList();
+        for (qsizetype i = 1; i < trailing.size(); i += 2)
+            expressions.push_back(trailing[i]);
+        const auto addCopy = [this](QMenu& target, const QString& title, const QString& expression) {
+            target.addAction(icon(Icon::Copy), title, this, [expression] { QApplication::clipboard()->setText(expression); });
+        };
+        if (expressions.size() == 1) {
+            addCopy(menu, tr("Copy Expression"), expressions.front());
+        } else if (!expressions.isEmpty()) {
+            auto* choices = menu.addMenu(icon(Icon::Copy), tr("Copy Expression"));
+            const QFontMetrics metrics(menu.font());
+            for (const auto& expression : expressions)
+                addCopy(*choices, metrics.elidedText(expression.isEmpty() ? tr("<empty>") : expression, Qt::ElideRight, 320), expression);
+        }
+    }
     if (editingLocked_) {
         if (canBreakAt(selectedId())) {
             const auto selected = display(selectedId());
             menu.addAction(breakpoints_.contains(selected) ? tr("Remove Breakpoint") : tr("Add Breakpoint"), this,
                 [this, selected] { toggleBreakpoint(selected); });
-            menu.exec(tree_->viewport()->mapToGlobal(position));
+            menu.addAction(tr("Edit Breakpoint…"), this, [this, selected] { emit breakpointEditRequested(selected); });
         }
+        if (!menu.isEmpty())
+            menu.exec(tree_->viewport()->mapToGlobal(position));
         return;
     }
     if (const auto* clipboard = QApplication::clipboard()->mimeData();
@@ -1240,19 +1979,24 @@ void Sheet::showContextMenu(const QPoint& position)
             addBlock(Global{"value", Type::String, {}});
         });
     menu.addAction(icon(Icon::Comment), tr("Add Comment"), this, [this] { addBlock(Comment{"Comment"}); });
-    if (selectedEvent(document_.blocks, selectedId())) {
-        if (!std::holds_alternative<Else>(selectedContainer()->content))
+    const auto* container = selectedContainer();
+    if (container && std::holds_alternative<Match>(container->content)) {
+        menu.addAction(icon(Icon::Compare), tr("Add Case"), this, [this] { insertLibrary(libraryToken(BlockKind::Case)); });
+    } else if (container) {
+        if (!std::holds_alternative<Else>(container->content) && !std::holds_alternative<MatchArm>(container->content))
             menu.addAction(icon(Icon::Compare), tr("Add Condition"), this, &Sheet::addCondition);
-        if (std::holds_alternative<Compare>(selectedContainer()->content) || std::holds_alternative<ElseIf>(selectedContainer()->content)) {
+        if (startsBranch(*container) || std::holds_alternative<ElseIf>(container->content)) {
             menu.addAction(icon(Icon::Compare), tr("Add Else If"), this, [this] { addBlock(ElseIf{"true"}); });
             menu.addAction(icon(Icon::Compare), tr("Add Else"), this, [this] { addBlock(Else{}); });
         }
-        menu.addAction(icon(Icon::Compare), tr("Add Sub-event"), this, [this] {
-            addBlock(Compare{"0", Comparison::Equal, "0"});
+        menu.addAction(icon(Icon::Compare), tr("Add If"), this, [this] {
+            insertLibrary(libraryToken(BlockKind::If));
         });
         auto* actions = menu.addMenu(icon(Icon::Print), tr("Add Action"));
         addActionMenu(*actions);
     }
+    if (document_.kind == SheetKind::Tests)
+        menu.addAction(icon(Icon::Flag), tr("Add Test…"), this, [this] { insertLibrary(libraryToken(BlockKind::Test)); });
     const bool hasStart = std::ranges::any_of(document_.blocks, [](const Block& block) {
         return std::holds_alternative<ApplicationStart>(block.content);
     });
@@ -1261,6 +2005,40 @@ void Sheet::showContextMenu(const QPoint& position)
     if (const auto* block = selectedBlock()) {
         menu.addSeparator();
         const auto* event = selectedEvent(document_.blocks, block->id);
+        if (std::holds_alternative<Routine>(block->content))
+            addSymbolActions(menu, display(block->id), {});
+        if (const auto* routine = std::get_if<Routine>(&block->content); routine && !routine->parameters.empty()) {
+            auto* parameters = menu.addMenu(tr("Parameters"));
+            for (const auto& parameter : routine->parameters)
+                addBindingActions(*parameters->addMenu(display(parameter.name)), display(block->id), display(parameter.name));
+        }
+        if (const auto* call = std::get_if<Invoke>(&block->content);
+            std::holds_alternative<Local>(block->content) || std::holds_alternative<Unwrap>(block->content) ||
+            (call && call->declareResult))
+            addBindingActions(menu, display(block->id), {});
+        if (isAction(*block) || selectedIds().size() > 1)
+            menu.addAction(icon(Icon::Function), tr("Extract Function…"), this, [this] { emit extractRequested(); });
+        if (const auto* scene = std::get_if<Scene>(&block->content)) {
+            menu.addAction(tr("Rename Scene…"), this, [this] { emit editRequested(); });
+            menu.addAction(tr("Edit Entry Parameters…"), this, [this] { emit sceneParametersRequested(); });
+            menu.addAction(tr("Find Scene References…"), this, [this, name = display(scene->name)] { emit sceneReferencesRequested(name); });
+            const auto addPhase = [&](ScenePhase phase, Icon glyph, const QString& label) {
+                if (std::ranges::none_of(block->children, [&](const Block& child) {
+                    return child.content == BlockContent(phase);
+                }))
+                    menu.addAction(icon(glyph), label, this, [this, phase] { addBlock(phase); });
+            };
+            addPhase(ScenePhase::Draw, Icon::Inspect, tr("Add On Draw"));
+            addPhase(ScenePhase::Suspend, Icon::Pause, tr("Add On Suspend"));
+            addPhase(ScenePhase::Resume, Icon::Run, tr("Add On Resume"));
+        }
+        const auto* run = std::get_if<RunScenes>(&block->content);
+        const auto* go = std::get_if<GoToScene>(&block->content);
+        if (run || go) {
+            const auto target = display(run ? run->initial : go->target);
+            menu.addAction(tr("Open Target Scene"), this, [this, target] { emit openSceneRequested(target); });
+            menu.addAction(tr("Find Scene References…"), this, [this, target] { emit sceneReferencesRequested(target); });
+        }
         menu.addAction(tr("Cut Blocks"), this, &Sheet::cutBlocks);
         menu.addAction(tr("Copy Blocks"), this, &Sheet::copyBlocks);
         menu.addAction(tr("Duplicate Blocks"), this, &Sheet::duplicateBlocks);
@@ -1275,6 +2053,7 @@ void Sheet::showContextMenu(const QPoint& position)
         menu.addSeparator();
         menu.addAction(breakpoints_.contains(selected) ? tr("Remove Breakpoint") : tr("Add Breakpoint"), this,
             [this, selected] { toggleBreakpoint(selected); });
+        menu.addAction(tr("Edit Breakpoint…"), this, [this, selected] { emit breakpointEditRequested(selected); });
     }
     menu.exec(tree_->viewport()->mapToGlobal(position));
 }
@@ -1282,7 +2061,8 @@ void Sheet::showContextMenu(const QPoint& position)
 void Sheet::addCondition()
 {
     Document after = document_;
-    if (auto* event = selectedEvent(after.blocks, selectedId())) {
+    if (auto* event = selectedEvent(after.blocks, selectedId()); event &&
+        !std::holds_alternative<Match>(event->content) && !std::holds_alternative<MatchArm>(event->content)) {
         const auto id = storage::newId();
         event->conditions.push_back({id, Compare{"0", Comparison::Equal, "0"}, {}, {}});
         change(std::move(after), id, tr("Add condition"));
@@ -1294,8 +2074,21 @@ void Sheet::addCondition()
 void Sheet::addBlock(BlockContent content)
 {
     Document after = document_;
-    Block block{storage::newId(), std::move(content), {}};
+    Block block = newLibraryBlock(storage::newId(), std::move(content));
     const std::string id = block.id;
+    if (const auto* phase = std::get_if<ScenePhase>(&block.content)) {
+        auto* scene = findBlock(after, selectedId());
+        if (!scene || !std::holds_alternative<Scene>(scene->content)) {
+            emit message(tr("Select the scene header to add a phase."));
+            return;
+        }
+        const auto position = std::ranges::find_if(scene->children, [&](const Block& child) {
+            return std::get<ScenePhase>(child.content) >= *phase;
+        });
+        scene->children.insert(position, std::move(block));
+        change(std::move(after), id, tr("Add scene phase"));
+        return;
+    }
     if (std::holds_alternative<ElseIf>(block.content) || std::holds_alternative<Else>(block.content)) {
         if (const auto* anchor = selectedContainer()) {
             auto placed = flow::insertBlock(document_, std::move(block), false, anchor->id, Placement::After);
@@ -1304,7 +2097,7 @@ void Sheet::addBlock(BlockContent content)
             else
                 emit message(display(placed.error()));
         } else {
-            emit message(tr("Select a comparison event to add an alternative."));
+            emit message(tr("Select an If or Else If to add an alternative."));
         }
         return;
     }
@@ -1315,14 +2108,26 @@ void Sheet::addBlock(BlockContent content)
                 return std::holds_alternative<ApplicationStart>(item.content);
             });
             if (entry == after.blocks.end()) {
-                emit message(tr("Add On Application Start before inserting actions or sub-events."));
+                emit message(after.kind == SheetKind::Functions ? tr("Select a function before inserting actions or sub-events.") :
+                    after.kind == SheetKind::Tests ? tr("Select a test before inserting actions or sub-events.") :
+                    tr("Add On Application Start before inserting actions or sub-events."));
                 return;
             }
             parent = &*entry;
         }
+        if (std::holds_alternative<Match>(parent->content) != std::holds_alternative<MatchArm>(block.content)) {
+            emit message(tr("Place cases inside Match and actions inside a case."));
+            return;
+        }
         auto& children = parent->children;
         const auto anchor = std::ranges::find(children, selectedId(), &Block::id);
-        if (isAction(block) && anchor != children.end() && isAction(*anchor))
+        if (const auto* arm = std::get_if<MatchArm>(&block.content); arm && arm->pattern != "_") {
+            const auto fallback = std::ranges::find_if(children, [](const Block& child) {
+                const auto* candidate = std::get_if<MatchArm>(&child.content);
+                return candidate && candidate->pattern == "_";
+            });
+            children.insert(fallback, std::move(block));
+        } else if (isAction(block) && anchor != children.end() && isAction(*anchor))
             children.insert(anchor + 1, std::move(block));
         else
             children.push_back(std::move(block));
@@ -1364,7 +2169,8 @@ void Sheet::setExported(bool exported)
     }
 }
 
-void Sheet::editDetails(bool enabled, bool inverted, std::string description, std::string notes)
+void Sheet::editDetails(bool enabled, bool inverted, std::string description, std::string notes,
+                        std::string accent, std::string badge)
 {
     auto after = document_;
     const auto selected = selectedId();
@@ -1373,6 +2179,8 @@ void Sheet::editDetails(bool enabled, bool inverted, std::string description, st
         block->inverted = canInvert(*block) && inverted;
         block->description = std::move(description);
         block->notes = std::move(notes);
+        block->accent = std::move(accent);
+        block->badge = std::move(badge);
         change(std::move(after), selected, tr("Edit block details"));
     }
 }
@@ -1427,7 +2235,7 @@ void Sheet::duplicateBlocks()
             auto preceding = anchor;
             if (preceding != siblings->begin() && (--preceding)->id == previous)
                 anchor = std::ranges::find(*siblings, previousCopy, &Block::id);
-        } else if (std::holds_alternative<Compare>(anchor->content)) {
+        } else if (startsBranch(*anchor)) {
             while (anchor + 1 != siblings->end() && isAlternative(*(anchor + 1)))
                 ++anchor;
         }
@@ -1496,7 +2304,7 @@ void Sheet::pasteBlocks()
                 if (auto* siblings = siblingsFor(after.blocks, target)) {
                     const auto current = std::ranges::find(*siblings, target, &Block::id);
                     auto tail = current;
-                    if (!isAlternative(block) && (std::holds_alternative<Compare>(current->content) || isAlternative(*current))) {
+                    if (!isAlternative(block) && (startsBranch(*current) || isAlternative(*current))) {
                         while (tail + 1 != siblings->end() && isAlternative(*(tail + 1)))
                             ++tail;
                         target = tail->id;
@@ -1542,11 +2350,23 @@ void Sheet::moveBlock(int delta)
 
 bool Sheet::save()
 {
+    if (fileRevision(path_) != diskRevision_)
+        return resolveDiskChange();
+    return saveCurrentDocument();
+}
+
+bool Sheet::saveCurrentDocument()
+{
+    if (QFileInfo(path_).isSymLink()) {
+        emit message(tr("Source sheet links are unsupported."));
+        return false;
+    }
     const auto result = storage::write(path_, document_);
     if (!result) {
         emit message(tr("Could not save %1. %2").arg(path_, result.error()));
         return false;
     }
+    diskRevision_ = fileRevision(path_);
     history_.setClean();
     return true;
 }

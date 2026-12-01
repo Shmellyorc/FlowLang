@@ -5,6 +5,9 @@
 #include "runtime/runtime.h"
 #include "runtime/standard.h"
 #include "runtime/console.h"
+#include "runtime/events.h"
+
+#include <functional>
 
 namespace flow {
 
@@ -38,16 +41,31 @@ struct RuntimeSymbols {
     decltype(&flow_range_step_error) range_step_error;
     decltype(&flow_console_part) console_part;
     decltype(&flow_outcome_error) outcome_error;
+    decltype(&flow_event_dispatch) event_dispatch;
+    decltype(&flow_scene_stack_limit) scene_stack_limit;
+    decltype(&flow_scene_clock) scene_clock;
+    void (*test_assertion)(std::uint64_t, int) = nullptr;
+    decltype(&flow_game_call) game_call = nullptr;
+    decltype(&flow_game_configure) game_configure = nullptr;
 };
 
 struct DebugHooks {
     void (*enter)(std::uint64_t) = nullptr;
-    void (*point)(std::uint64_t, const FlowValue*) = nullptr;
+    void (*point)(std::uint64_t, const FlowValue*, std::int32_t pendingScene) = nullptr;
     void (*leave)() = nullptr;
+    void (*scenePhase)(std::int32_t) = nullptr;
+    void (*ready)() = nullptr;
+};
+
+struct JitObjectCache {
+    std::function<std::string(std::string_view target)> load;
+    std::function<void(std::string_view target, std::string_view object)> store;
 };
 
 std::expected<int, std::string> execute(const Program& program, const RuntimeSymbols& runtime,
-                                       const DebugHooks& debug = {});
-std::expected<std::string, std::string> emitNativeObject(const Program& program, std::string_view triple = {});
+                                       const DebugHooks& debug = {}, const JitObjectCache* cache = nullptr);
+std::expected<std::string, std::string> emitNativeObject(const Program& program, std::string_view triple = {},
+                                                          std::string_view packName = {}, std::string_view packKey = {},
+                                                          const GameWindowSettings* window = nullptr);
 
 } // namespace flow

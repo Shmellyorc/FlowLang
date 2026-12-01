@@ -1,6 +1,6 @@
 #include "studio/debugger.h"
 
-#include "compiler/expression.h"
+#include "execution/debugexpression.h"
 
 #include <QHeaderView>
 #include <QHBoxLayout>
@@ -15,241 +15,10 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
-#include <bit>
-#include <limits>
-#include <variant>
 
 namespace flow::studio {
+using namespace execution;
 namespace {
-
-struct WatchValue {
-    QString kind;
-    QString text;
-    bool truncated = false;
-};
-
-using Evaluation = std::expected<WatchValue, QString>;
-
-WatchValue fromVariable(const QJsonObject& value)
-{
-    return {value["kind"].toString(), value["value"].toString(), value["truncated"].toBool()};
-}
-
-QString displayed(const WatchValue& value)
-{
-    if (value.kind == "string") {
-        auto literal = QJsonDocument(QJsonArray{value.text}).toJson(QJsonDocument::Compact);
-        return QString::fromUtf8(literal.sliced(1, literal.size() - 2)) + (value.truncated ? "…" : "");
-    }
-    if (value.kind == "collection")
-        return QObject::tr("%1 items").arg(value.text);
-    return value.text + (value.truncated ? "…" : "");
-}
-
-std::optional<QString> pathOf(const Syntax& syntax)
-{
-    if (syntax.kind == SyntaxKind::Name)
-        return QString::fromStdString(syntax.text);
-    if (syntax.kind == SyntaxKind::Member)
-        if (const auto parent = pathOf(syntax.children.front()))
-            return *parent + '.' + QString::fromStdString(syntax.text);
-    return std::nullopt;
-}
-
-Evaluation boolean(bool value)
-{
-    return WatchValue{"boolean", value ? QStringLiteral("true") : QStringLiteral("false")};
-}
-
-bool numeric(const WatchValue& value)
-{
-    return value.kind == "integer" || value.kind == "float" || value.kind == "unsigned";
-}
-
-template<class T>
-std::optional<bool> compare(QStringView op, T first, T second)
-{
-    if (op == u"==") return first == second;
-    if (op == u"!=") return first != second;
-    if (op == u"<") return first < second;
-    if (op == u"<=") return first <= second;
-    if (op == u">") return first > second;
-    if (op == u">=") return first >= second;
-    return std::nullopt;
-}
-
-Evaluation jsonValue(const WatchValue& source, const QString& member, std::optional<qsizetype> index)
-{
-    if (source.kind != "json")
-        return std::unexpected(QObject::tr("This value has no such preview field."));
-    if (source.truncated || source.text == "<invalid>")
-        return std::unexpected(QObject::tr("A complete JSON value is required."));
-    const auto parsed = QJsonDocument::fromJson(QByteArray("[") + source.text.toUtf8() + ']');
-    if (parsed.array().isEmpty())
-        return std::unexpected(QObject::tr("A complete JSON value is required."));
-    const auto parent = parsed.array().first();
-    QJsonValue value = QJsonValue::Undefined;
-    if (index) {
-        const auto array = parent.toArray();
-        if (*index >= 0 && *index < array.size())
-            value = array.at(*index);
-    } else {
-        value = parent.toObject().value(member);
-    }
-    if (value.isUndefined())
-        return std::unexpected(QObject::tr("The JSON value has no such member."));
-    if (value.isString())
-        return WatchValue{"string", value.toString()};
-    if (value.isBool())
-        return boolean(value.toBool());
-    if (value.isDouble()) {
-        const auto number = value.toDouble();
-        const auto integer = value.toInteger();
-        if (number == static_cast<double>(integer))
-            return WatchValue{"integer", QString::number(integer)};
-        return WatchValue{"float", QString::number(number, 'g', 17)};
-    }
-    if (value.isNull())
-        return WatchValue{"json", "null"};
-    const auto nested = value.isObject() ? QJsonDocument(value.toObject()) : QJsonDocument(value.toArray());
-    return WatchValue{"json", QString::fromUtf8(nested.toJson(QJsonDocument::Compact))};
-}
-
-Evaluation evaluate(const Syntax& syntax, const QHash<QString, WatchValue>& values)
-{
-    const auto token = QString::fromStdString(syntax.text);
-    if (const auto path = pathOf(syntax)) {
-        if (const auto found = values.constFind(*path); found != values.cend())
-            return *found;
-        if (syntax.kind == SyntaxKind::Name)
-            return std::unexpected(QObject::tr("%1 is out of scope").arg(*path));
-    }
-    if (syntax.kind == SyntaxKind::Member || syntax.kind == SyntaxKind::Index) {
-        const auto parent = evaluate(syntax.children.front(), values);
-        if (!parent)
-            return parent;
-        if (syntax.kind == SyntaxKind::Member)
-            return jsonValue(*parent, token, {});
-        const auto index = evaluate(syntax.children[1], values);
-        if (!index)
-            return index;
-        if (index->kind == "string")
-            return jsonValue(*parent, index->text, {});
-        bool valid = false;
-        const auto offset = index->text.toLongLong(&valid);
-        if (!valid || index->kind != "integer" || offset > std::numeric_limits<qsizetype>::max() ||
-            offset < std::numeric_limits<qsizetype>::min())
-            return std::unexpected(QObject::tr("Use an integer index or string key."));
-        return jsonValue(*parent, {}, static_cast<qsizetype>(offset));
-    }
-
-    if (syntax.kind == SyntaxKind::Integer || syntax.kind == SyntaxKind::Decimal ||
-        syntax.kind == SyntaxKind::String || syntax.kind == SyntaxKind::Boolean || syntax.kind == SyntaxKind::Character) {
-        const auto literal = readLiteral(syntax, {});
-        if (!literal)
-            return std::unexpected(QString::fromStdString(literal.error()));
-        if (literal->type == Type::String)
-            return WatchValue{"string", QString::fromStdString(std::get<std::string>(literal->value))};
-        if (literal->type == Type::Boolean)
-            return boolean(std::get<bool>(literal->value));
-        if (literal->type == Type::Character) {
-            const auto character = static_cast<char32_t>(std::get<std::uint64_t>(literal->value));
-            return WatchValue{"character", QString::fromUcs4(&character, 1)};
-        }
-        if (literal->type == Type::F64)
-            return WatchValue{"float", QString::number(std::get<double>(literal->value), 'g', 17)};
-        return WatchValue{"integer", QString::number(std::get<std::uint64_t>(literal->value))};
-    }
-
-    if (syntax.kind != SyntaxKind::Prefix && syntax.kind != SyntaxKind::Binary)
-        return std::unexpected(QObject::tr("Watches support read-only values and operators."));
-    if (syntax.kind == SyntaxKind::Prefix && syntax.numericLiteral()) {
-        const auto literal = readLiteral(syntax, {});
-        if (!literal)
-            return std::unexpected(QString::fromStdString(literal.error()));
-        if (literal->type == Type::F64)
-            return WatchValue{"float", QString::number(std::get<double>(literal->value), 'g', 17)};
-        return WatchValue{"integer", QString::number(std::bit_cast<std::int64_t>(std::get<std::uint64_t>(literal->value)))};
-    }
-
-    auto left = evaluate(syntax.children.front(), values);
-    if (!left)
-        return left;
-    if (syntax.kind == SyntaxKind::Prefix) {
-        if (token == "!" && left->kind == "boolean")
-            return boolean(left->text != "true");
-        if (numeric(*left) && token == "+")
-            return left;
-        if (token == "-" && left->kind == "float")
-            return WatchValue{"float", QString::number(-left->text.toDouble(), 'g', 17)};
-        if (token == "-" && (left->kind == "integer" || left->kind == "unsigned")) {
-            const auto bits = left->kind == "unsigned" ? left->text.toULongLong() :
-                static_cast<quint64>(left->text.toLongLong());
-            const quint64 result = quint64{0} - bits;
-            return WatchValue{left->kind, left->kind == "unsigned" ? QString::number(result) :
-                QString::number(std::bit_cast<qint64>(result))};
-        }
-        return std::unexpected(QObject::tr("The operator does not accept this type."));
-    }
-
-    if ((token == "&&" || token == "||") && left->kind == "boolean") {
-        const bool first = left->text == "true";
-        if ((token == "&&" && !first) || (token == "||" && first))
-            return boolean(first);
-    }
-    auto right = evaluate(syntax.children[1], values);
-    if (!right)
-        return right;
-    if (left->truncated || right->truncated)
-        return std::unexpected(QObject::tr("This operation requires the complete value."));
-    if (left->kind == "boolean" && right->kind == "boolean") {
-        if (token == "&&" || token == "||")
-            return right;
-    }
-
-    if (numeric(*left) && numeric(*right)) {
-        if (left->kind == "float" || right->kind == "float") {
-            const auto a = left->text.toDouble(), b = right->text.toDouble();
-            if (auto result = compare(token, a, b)) return boolean(*result);
-            double result = 0;
-            if (token == "+") result = a + b;
-            else if (token == "-") result = a - b;
-            else if (token == "*") result = a * b;
-            else if (token == "/") result = a / b;
-            else return std::unexpected(QObject::tr("Use an integer for remainder."));
-            return WatchValue{"float", QString::number(result, 'g', 17)};
-        }
-
-        const bool unsignedResult = left->kind == "unsigned" || right->kind == "unsigned";
-        if (unsignedResult && (left->text.startsWith('-') || right->text.startsWith('-')))
-            return std::unexpected(QObject::tr("Cannot mix a negative value with an unsigned integer."));
-        const auto a = unsignedResult ? left->text.toULongLong() : static_cast<quint64>(left->text.toLongLong());
-        const auto b = unsignedResult ? right->text.toULongLong() : static_cast<quint64>(right->text.toLongLong());
-        const auto sa = std::bit_cast<qint64>(a), sb = std::bit_cast<qint64>(b);
-        const auto comparison = unsignedResult ? compare(token, a, b) : compare(token, sa, sb);
-        if (comparison)
-            return boolean(*comparison);
-        quint64 result = 0;
-        if (token == "+") result = a + b;
-        else if (token == "-") result = a - b;
-        else if (token == "*") result = a * b;
-        else if (token == "/" || token == "%") {
-            if (b == 0 || (!unsignedResult && sa == std::numeric_limits<qint64>::min() && sb == -1))
-                return std::unexpected(QObject::tr("Invalid integer division"));
-            result = unsignedResult ? (token == "/" ? a / b : a % b) :
-                static_cast<quint64>(token == "/" ? sa / sb : sa % sb);
-        } else {
-            return std::unexpected(QObject::tr("Unsupported numeric operator"));
-        }
-        return unsignedResult ? WatchValue{"unsigned", QString::number(result)} :
-            WatchValue{"integer", QString::number(std::bit_cast<qint64>(result))};
-    }
-    if (left->kind == right->kind && (left->kind == "string" || left->kind == "enum" ||
-                                      left->kind == "boolean" || left->kind == "character"))
-        if (const auto result = compare(token, left->text, right->text))
-            return boolean(*result);
-    return std::unexpected(QObject::tr("The operator does not accept these types."));
-}
 
 void styleTree(QTreeWidget& tree, const QString& name, const QStringList& headings)
 {
@@ -324,6 +93,9 @@ DebuggerPanel::DebuggerPanel(QWidget* parent) : QWidget(parent)
     connect(stack_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
         selectFrame(item ? stack_->indexOfTopLevelItem(item) : -1);
     });
+    connect(stack_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) {
+        selectFrame(stack_->indexOfTopLevelItem(item));
+    });
     const auto addWatch = [this] {
         const auto expression = watchInput_->text().trimmed();
         if (expression.isEmpty())
@@ -381,20 +153,39 @@ void DebuggerPanel::setWatches(QStringList watches)
     updateWatches();
 }
 
-void DebuggerPanel::setFrames(const QJsonArray& frames, const QHash<QString, QString>& filenames)
+void DebuggerPanel::setFrames(const QJsonArray& frames, const QHash<QString, QString>& filenames, bool navigate)
 {
     frames_ = frames;
+    QJsonObject scene;
     {
         const QSignalBlocker blocker(stack_);
         stack_->clear();
         for (const auto& frame : frames_) {
             const auto data = frame.toObject();
-            new QTreeWidgetItem(stack_, {data["name"].toString(), filenames.value(data["document"].toString())});
+            if (scene.isEmpty() && data.contains("scene"))
+                scene = data;
+            auto name = data["name"].toString();
+            if (data["sceneSuspended"].toBool())
+                name += tr(" · Suspended");
+            else if (data.contains("scene"))
+                name += tr(" · Active");
+            new QTreeWidgetItem(stack_, {name, filenames.value(data["document"].toString())});
         }
     }
-    state_->setText(tr("Paused before the highlighted block"));
-    if (stack_->topLevelItemCount())
+    auto status = scene.isEmpty() ? tr("Paused before the highlighted block") :
+        tr("Scene %1 · %2").arg(scene["scene"].toString(), scene["scenePhase"].toString());
+    if (scene["sceneStopping"].toBool())
+        status += tr(" · Stopping scenes");
+    else if (scene["scenePopping"].toBool())
+        status += tr(" · Popping scene");
+    else if (const auto target = scene["pendingScene"].toString(); !target.isEmpty())
+        status += (scene["scenePushing"].toBool() ? tr(" · Push scene: %1") : tr(" · Next scene: %1")).arg(target);
+    state_->setText(status);
+    if (stack_->topLevelItemCount()) {
+        const QSignalBlocker blocker(stack_);
         stack_->setCurrentItem(stack_->topLevelItem(0));
+        selectFrame(0, navigate);
+    }
 }
 
 void DebuggerPanel::clearFrames(const QString& status)
@@ -405,13 +196,24 @@ void DebuggerPanel::clearFrames(const QString& status)
     state_->setText(status);
 }
 
-void DebuggerPanel::selectFrame(int row)
+void DebuggerPanel::selectFrame(int row, bool navigate)
 {
     locals_->clear();
     variables_ = {};
     if (row >= 0 && row < frames_.size()) {
         const auto frame = frames_[row].toObject();
         variables_ = frame["variables"].toArray();
+        const auto arguments = frame["sceneArguments"].toArray();
+        if (!arguments.isEmpty()) {
+            auto* group = new QTreeWidgetItem(locals_, {tr("Scene Entry Arguments")});
+            group->setExpanded(true);
+            for (const auto& argument : arguments) {
+                const auto value = argument.toObject();
+                const auto display = displayed(fromVariable(value));
+                auto* item = new QTreeWidgetItem(group, {value["name"].toString(), display, value["type"].toString()});
+                item->setToolTip(1, display);
+            }
+        }
         QTreeWidgetItem* globals = nullptr;
         QTreeWidgetItem* locals = nullptr;
         QHash<QString, QTreeWidgetItem*> bindings;
@@ -430,7 +232,8 @@ void DebuggerPanel::selectFrame(int row)
             binding->setToolTip(1, value);
             bindings.insert(name, binding);
         }
-        emit frameSelected(frame["document"].toString(), frame["block"].toString());
+        if (navigate)
+            emit frameSelected(frame["document"].toString(), frame["block"].toString());
     }
     updateWatches();
 }
@@ -443,19 +246,16 @@ void DebuggerPanel::updateWatches()
     for (const auto& item : variables_) {
         const auto variable = item.toObject();
         const auto name = variable["name"].toString();
-        const auto value = fromVariable(variable);
-        bindings.insert(name, value);
-        if (value.kind == "collection")
-            bindings.insert(name + ".Count", {"integer", value.text});
+        setWatchBinding(bindings, name, fromVariable(variable));
     }
     for (const auto& expression : watches_) {
         QString value;
         QString type;
         if (stack_->currentItem()) {
-            const auto syntax = parseExpression(expression.toStdString());
+            const auto syntax = DebugExpression::parse(expression);
             if (!syntax) {
-                value = QString::fromStdString(syntax.error());
-            } else if (const auto result = evaluate(*syntax, bindings)) {
+                value = syntax.error();
+            } else if (const auto result = syntax->evaluate(bindings)) {
                 value = displayed(*result);
                 type = result->kind;
             } else {

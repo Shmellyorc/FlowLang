@@ -1,0 +1,33 @@
+[Project]
+Id=opengl-workshop
+Name=OpenGL Workshop
+Version=1
+
+[Publishing]
+BundleAssets=true
+
+[Resources]
+Assets=assets/workshop-atlas.png, assets/chest.png
+Data=WorkshopVisuals.data, WorkshopGameplay.data
+
+[Sources]
+Imports=Actors.module
+Sheets=main.flow, workshop.scene, storage.scene, room_paint.func, window_controls.func, gameplay.func, rooms.func, RoomGeometry.types, Workshop.test
+
+[GameWindow]
+Title=FlowLang OpenGL Workshop
+Width=960
+Height=600
+ViewportWidth=640
+ViewportHeight=400
+Mode=windowed
+Renderer=opengl
+Scale=fit
+ViewportFilter=crisp
+TextureFilter=crisp
+Resizable=true
+HighDpi=true
+VSync=true
+LetterboxColor=080f20ff
+LinuxBackend=x11ThenWayland
+Display=0
