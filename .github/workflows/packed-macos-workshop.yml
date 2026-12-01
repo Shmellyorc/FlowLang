@@ -32,7 +32,13 @@ jobs:
           dylib="$(find -L "$(brew --prefix molten-vk)" -name 'libMoltenVK.dylib' -print -quit)"
           test -f "$dylib"
           SDL_VULKAN_LIBRARY="$dylib" build/probe/render build/probe/sprite.vert.spv build/probe/sprite.frag.spv
+      - uses: actions/cache@v4
+        id: sdl-sdk
+        with:
+          path: build/sdl-sdk
+          key: sdl3-3.4.20-macos15-intel-static-min14.4
       - name: Build the static SDL SDK
+        if: steps.sdl-sdk.outputs.cache-hit != 'true'
         run: |
           mkdir -p build
           curl --fail --location --retry 3 https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz -o build/SDL3.tar.gz
