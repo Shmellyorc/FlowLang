@@ -101,7 +101,13 @@ jobs:
           if ($setup.ExitCode -ne 0 -or !(Test-Path "$sdk/Bin/glslc.exe")) { throw 'Vulkan SDK install failed' }
           "VULKAN_SDK=$($sdk.Replace('\', '/'))" >> $env:GITHUB_ENV
           "$sdk/Bin" >> $env:GITHUB_PATH
+      - uses: actions/cache/restore@v4
+        id: sdl-cache
+        with:
+          path: build/sdl-sdk
+          key: sdl3-3.4.20-windows-msvc-${{ matrix.arch }}
       - name: Build static SDL3
+        if: steps.sdl-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'SDL3.tar.gz'
@@ -118,11 +124,16 @@ jobs:
           cmake --build build/sdl --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --install build/sdl --prefix build/sdl-sdk
+      - uses: actions/cache/save@v4
+        if: steps.sdl-cache.outputs.cache-hit != 'true'
+        with:
+          path: build/sdl-sdk
+          key: sdl3-3.4.20-windows-msvc-${{ matrix.arch }}
       - name: Build Studio and the Workshop graphics check
         shell: bash
         run: |
           cmake -S . -B build/flow -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$QT_PREFIX;$FLOWLANG_LLVM_PREFIX;$PWD/build/sdl-sdk"
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX;$FLOWLANG_LLVM_PREFIX" -DSDL3_DIR="$(cygpath -am build/sdl-sdk/cmake)"
           cmake --build build/flow --parallel 3 --target FlowLangStudio flowlang_workshop_graphics
           cat build/flow/game-renderers.txt
           grep -q "^vulkan" build/flow/game-renderers.txt
