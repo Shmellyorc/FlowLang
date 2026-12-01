@@ -1,6 +1,7 @@
 #include "studio/window.h"
 #include "studio/dialog.h"
 #include "compiler/target.h"
+#include "execution/publish.h"
 
 #include <QCheckBox>
 #include <QComboBox>

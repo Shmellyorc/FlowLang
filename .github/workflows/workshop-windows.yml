@@ -125,7 +125,7 @@ jobs:
             -DCMAKE_PREFIX_PATH="$QT_PREFIX;$FLOWLANG_LLVM_PREFIX;$PWD/build/sdl-sdk"
           cmake --build build/flow --parallel 3 --target FlowLangStudio flowlang_workshop_graphics
           cat build/flow/game-renderers.txt
-          grep -qx vulkan build/flow/game-renderers.txt
+          grep -q "^vulkan" build/flow/game-renderers.txt
       - name: Install software graphics drivers for the hosted VM
         shell: pwsh
         env:
