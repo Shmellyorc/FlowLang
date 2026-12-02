@@ -171,6 +171,37 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE OR WIN32)
                 endif()
             endif()
         endif()
+        if(WIN32)
+            find_program(FLOWLANG_DXC dxc HINTS "$ENV{VULKAN_SDK}/bin")
+            if(FLOWLANG_DXC)
+                set(dx_shader "${CMAKE_CURRENT_SOURCE_DIR}/runtime/render/shaders/sprite.hlsl")
+                foreach(entry IN ITEMS spriteVertex spritePixel viewportVertex viewportPixel)
+                    if(entry MATCHES "Vertex$")
+                        set(profile vs_6_0)
+                    else()
+                        set(profile ps_6_0)
+                    endif()
+                    string(SUBSTRING "${entry}" 0 1 first)
+                    string(TOUPPER "${first}" first)
+                    string(SUBSTRING "${entry}" 1 -1 rest)
+                    set(dx_header "${CMAKE_CURRENT_BINARY_DIR}/shaders/dx_${entry}.h")
+                    add_custom_command(OUTPUT "${dx_header}"
+                        BYPRODUCTS "${dx_header}.dxil"
+                        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
+                        COMMAND "${FLOWLANG_DXC}" -T "${profile}" -E "${entry}" -O3 -Fo "${dx_header}.dxil" "${dx_shader}"
+                        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${dx_header}.dxil" "-DOUTPUT=${dx_header}"
+                            "-DSYMBOL=flowDx${first}${rest}" -P "${CMAKE_CURRENT_SOURCE_DIR}/runtime/render/shaders/embed.cmake"
+                        DEPENDS "${dx_shader}" runtime/render/shaders/embed.cmake
+                        VERBATIM)
+                    target_sources(flow_game PRIVATE "${dx_header}")
+                endforeach()
+                target_sources(flow_game PRIVATE runtime/render/direct3d12.cpp)
+                target_include_directories(flow_game PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+                target_compile_definitions(flow_game PRIVATE FLOWLANG_HAS_DIRECT3D12)
+                target_link_libraries(flow_game PRIVATE d3d12 dxgi)
+                string(APPEND flow_game_renderers "direct3d12\n")
+            endif()
+        endif()
         install(TARGETS flow_game ARCHIVE DESTINATION "${kit_destination}")
         if(MSVC)
             set(flow_sdl_archive_name flow_sdl3.lib)

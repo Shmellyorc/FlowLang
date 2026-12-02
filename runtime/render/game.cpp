@@ -5,6 +5,11 @@
 #include "sprite_vert.h"
 #include "sprite_frag.h"
 #endif
+#ifdef FLOWLANG_HAS_DIRECT3D12
+#include "direct3d12.h"
+#include "dx_spriteVertex.h"
+#include "dx_spritePixel.h"
+#endif
 #include "runtime/runtime.h"
 #include "runtime/standard.h"
 
@@ -140,6 +145,10 @@ public:
             ShaderArtifact{ShaderFormat::SpirV, ShaderStage::Vertex, "main", std::as_bytes(std::span(flowSpriteVertex))},
             ShaderArtifact{ShaderFormat::SpirV, ShaderStage::Fragment, "main", std::as_bytes(std::span(flowSpriteFragment))},
 #endif
+#ifdef FLOWLANG_HAS_DIRECT3D12
+            ShaderArtifact{ShaderFormat::Dxil, ShaderStage::Vertex, "spriteVertex", std::as_bytes(std::span(flowDxSpriteVertex))},
+            ShaderArtifact{ShaderFormat::Dxil, ShaderStage::Fragment, "spritePixel", std::as_bytes(std::span(flowDxSpritePixel))},
+#endif
         };
         const auto* vertex = findShader(artifacts, context_.backend(), ShaderStage::Vertex);
         const auto* fragment = findShader(artifacts, context_.backend(), ShaderStage::Fragment);
@@ -246,6 +255,7 @@ public:
     }
 
     Backend backend() const { return context_.backend(); }
+    std::string_view adapterName() { return device().adapterName(); }
 
     SdlWindow& window() const { return static_cast<SdlWindow&>(context_.window()); }
 
@@ -462,6 +472,9 @@ OpenGLFactory gl;
 #ifdef FLOWLANG_HAS_VULKAN
 VulkanFactory vulkan;
 #endif
+#ifdef FLOWLANG_HAS_DIRECT3D12
+Direct3D12Factory direct3d;
+#endif
 std::unique_ptr<Game> game;
 std::optional<GameWindowSettings> defaults;
 struct StartupOverrides {
@@ -510,11 +523,15 @@ FlowValue open(const FlowValue* args)
     }
     BackendFactory* factories[]{&gl,
 #ifdef FLOWLANG_HAS_VULKAN
-        &vulkan
+        &vulkan,
+#endif
+#ifdef FLOWLANG_HAS_DIRECT3D12
+        &direct3d,
 #endif
     };
     const auto renderer = overrides.renderer.value_or(settings.renderer);
-    const auto backend = renderer == GameRenderer::Vulkan ? Backend::Vulkan : Backend::OpenGL;
+    constexpr std::array backends{Backend::OpenGL, Backend::Vulkan, Backend::Direct3D12};
+    const auto backend = backends[std::size_t(renderer)];
     const auto size = Extent{std::uint32_t(width), std::uint32_t(height)};
 #if defined(_WIN32)
     constexpr auto platform = Platform::Windows;
@@ -638,6 +655,7 @@ extern "C" void flow_game_call(int builtin, const FlowValue* args, FlowValue* re
     switch (builtin) {
     case FLOW_GAME_CLOSE: game.reset(); break;
     case FLOW_GAME_RENDERER: copyText(backendInfo(game->backend()).name); break;
+    case FLOW_GAME_GRAPHICS_ADAPTER: copyText(game->adapterName()); break;
     case FLOW_GAME_MODE: copyText(windowModes[int(game->window().mode())]); break;
     case FLOW_GAME_BACKEND:
         if (const auto* backend = SDL_GetCurrentVideoDriver())

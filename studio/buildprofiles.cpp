@@ -61,8 +61,9 @@ QString Window::buildTargetPreference() const
 QString Window::rendererSupportText(const PublishTarget& target, bool macBundle) const
 {
     QStringList lines;
-    for (const auto renderer : {GameRenderer::OpenGL, GameRenderer::Vulkan}) {
-        const auto name = renderer == GameRenderer::OpenGL ? QStringLiteral("OpenGL") : QStringLiteral("Vulkan");
+    for (std::size_t i = 0; i < gameRendererLabels.size(); ++i) {
+        const auto renderer = GameRenderer(i);
+        const auto name = QString::fromUtf8(gameRendererLabels[i]);
         const auto issue = publishing::rendererIssue(target, renderer, macBundle);
         lines.push_back(issue.isEmpty() ? tr("%1 is available in the publishing kit.").arg(name)
             : tr("%1 · %2").arg(name, issue));

@@ -3427,7 +3427,8 @@ void Window::newGameProject()
         "newGameViewportHeight", settings.viewportWidth, settings.viewportHeight);
     auto* renderer = new QComboBox(&dialog);
     renderer->setObjectName("newGameRenderer");
-    renderer->addItems({QStringLiteral("OpenGL"), QStringLiteral("Vulkan")});
+    for (const auto label : gameRendererLabels)
+        renderer->addItem(text(label));
     if (const auto* host = hostPublishTarget(); host && host->platform == Platform::macOS &&
         publishing::rendererIssue(*host, GameRenderer::Vulkan).isEmpty())
         renderer->setCurrentIndex(int(GameRenderer::Vulkan));
@@ -4942,8 +4943,10 @@ void Window::showProjectFile()
     windowForm->addRow(tr("Title"), gameTitle);
     const auto [windowWidth, windowHeight] = dimensions(tr("Window size"), "projectGameWindowWidth",
         "projectGameWindowHeight", window.width, window.height);
-    auto* renderer = choice(tr("Renderer"), "projectGameRenderer",
-        {QStringLiteral("OpenGL"), QStringLiteral("Vulkan")}, int(window.renderer));
+    QStringList rendererNames;
+    for (const auto label : gameRendererLabels)
+        rendererNames.push_back(text(label));
+    auto* renderer = choice(tr("Renderer"), "projectGameRenderer", rendererNames, int(window.renderer));
     auto* rendererSupport = new QLabel(windowOptions);
     rendererSupport->setObjectName("projectGameRendererSupport");
     rendererSupport->setWordWrap(true);

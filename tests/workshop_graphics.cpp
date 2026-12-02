@@ -83,7 +83,9 @@ int main(int argc, char** argv)
     const int targetIndex = target->findData(QString::fromUtf8(argv[3]));
     require(targetIndex >= 0, "Target not present in Studio.");
     target->setCurrentIndex(targetIndex);
-    const auto renderer = QByteArrayView(argv[4]) == "vulkan" ? "Vulkan" : "OpenGL";
+    const auto backend = QByteArrayView(argv[4]);
+    require(backend == "opengl" || backend == "vulkan" || backend == "direct3d12", "Unknown renderer.");
+    const auto renderer = backend == "direct3d12" ? "Direct3D 12" : backend == "vulkan" ? "Vulkan" : "OpenGL";
     require(target->toolTip().contains(QString::fromLatin1(renderer) + " is available"),
         qPrintable(target->toolTip()));
 

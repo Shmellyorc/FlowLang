@@ -150,6 +150,7 @@ struct IndexedDraw {
 class Device {
 public:
     virtual ~Device() = default;
+    virtual std::string_view adapterName() const { return {}; }
     virtual TextureFormat backbufferFormat() const = 0;
     virtual Result<void> setVsync(bool enabled) = 0;
     virtual Result<Buffer> createBuffer(BufferUsage usage, std::size_t capacity) = 0;

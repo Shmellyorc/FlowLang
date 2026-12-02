@@ -1,6 +1,7 @@
 """Publish and run the Workshop from a distribution containing only its pack."""
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -39,6 +40,10 @@ def instrument(source, backend):
                      advance,
                  ])
         )
+        if backend == "direct3d12" and room == "workshop":
+            update["actions"][-1]["actions"].insert(0, dict(
+                id="verify-adapter", kind="consolePrint",
+                argument='$"Graphics adapter: {GameWindow.GraphicsAdapter()}"'))
         scene.write_text(json.dumps(data))
     return project
 
@@ -73,10 +78,15 @@ def check(args, backend):
     for text in (f"SDL3/{backend_names[backend]} ready.", "Entered Workshop", "Presented workshop.",
                  "Entered StorageRoom at storage-entry.", "Presented storage.", "Left StorageRoom."):
         assert text in transcript, f"Missing {text!r}"
+    if backend == "direct3d12":
+        adapter = next((line for line in transcript.splitlines() if line.startswith("Graphics adapter:")), "")
+        assert adapter.removeprefix("Graphics adapter:").strip(), "Missing Direct3D adapter name"
+        if os.environ.get("FLOWLANG_D3D12_WARP") == "1":
+            assert "Basic Render Driver" in adapter, adapter
     print(f"{args.target}/{backend}: both rooms presented using the distributed asset pack", flush=True)
 
 
-backend_names = {"opengl": "OpenGL", "vulkan": "Vulkan"}
+backend_names = {"opengl": "OpenGL", "vulkan": "Vulkan", "direct3d12": "Direct3D 12"}
 
 
 if __name__ == "__main__":
@@ -93,5 +103,5 @@ if __name__ == "__main__":
     command.add_argument("--publisher", type=lambda value: Path(value).resolve())
     parser.add_argument("--backend", choices=backend_names)
     args = parser.parse_args()
-    for backend in [args.backend] if args.backend else backend_names:
+    for backend in [args.backend] if args.backend else ("opengl", "vulkan"):
         check(args, backend)

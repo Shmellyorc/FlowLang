@@ -13,14 +13,15 @@
 
 namespace flow {
 
-enum class GameRenderer { OpenGL, Vulkan };
+enum class GameRenderer { OpenGL, Vulkan, Direct3D12 };
 
 enum class WindowMode { Windowed, Maximized, Borderless, DesktopFullscreen, ExclusiveFullscreen };
 enum class ViewportScale { None, PixelPerfect, Fit, Fill, Stretch };
 enum class ImageFilter { Crisp, Smooth };
 enum class LinuxWindowBackend { Auto, X11ThenWayland, X11, Wayland };
 
-inline constexpr std::array<std::string_view, 2> gameRenderers{"opengl", "vulkan"};
+inline constexpr std::array<std::string_view, 3> gameRenderers{"opengl", "vulkan", "direct3d12"};
+inline constexpr std::array<std::string_view, 3> gameRendererLabels{"OpenGL", "Vulkan", "Direct3D 12"};
 inline constexpr std::array<std::string_view, 5> windowModes{
     "windowed", "maximized", "borderless", "desktopFullscreen", "exclusiveFullscreen"};
 inline constexpr std::array<std::string_view, 5> viewportScales{"none", "pixelPerfect", "fit", "fill", "stretch"};

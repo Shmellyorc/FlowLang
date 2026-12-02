@@ -101,6 +101,7 @@ struct GameKit {
     QString moltenVkLibrary;
     QString moltenVkLicense;
     bool vulkan = false;
+    bool direct3d12 = false;
 
     bool available() const { return QFileInfo(game).isFile() && QFileInfo(sdl).isFile(); }
 };
@@ -122,17 +123,24 @@ GameKit gameKitFor(const PublishTarget& target, const QString& root, const QDir&
     }
 #endif
     QFile metadata(renderers);
-    if (metadata.open(QIODevice::ReadOnly))
-        kit.vulkan = metadata.readAll().simplified().split(' ').contains("vulkan");
+    if (metadata.open(QIODevice::ReadOnly)) {
+        const auto supported = metadata.readAll().simplified().split(' ');
+        kit.vulkan = supported.contains("vulkan");
+        kit.direct3d12 = supported.contains("direct3d12");
+    }
     return kit;
 }
 
 QString rendererIssue(const GameKit& kit, const PublishTarget& target, GameRenderer renderer, bool bundle)
 {
+    if (renderer == GameRenderer::Direct3D12 && target.platform != Platform::Windows)
+        return error("Direct3D 12 requires a Windows publishing target.");
     if (!kit.available())
         return error("The %1 kit does not include the SDL3 game runtime.").arg(readable(target.label));
     if (renderer == GameRenderer::OpenGL)
         return {};
+    if (renderer == GameRenderer::Direct3D12)
+        return kit.direct3d12 ? QString{} : error("The %1 kit needs Direct3D 12 support built with DXC.").arg(readable(target.label));
     if (!kit.vulkan)
         return error("The %1 kit does not advertise Vulkan support. Install a kit built with Vulkan headers and glslc.")
             .arg(readable(target.label));
@@ -304,7 +312,7 @@ static std::expected<StagedPublish, QString> prepareSlice(const Program& program
     const auto game = gameKitFor(target, kitRoot, kitFolder);
     const auto renderer = window ? window->renderer : GameRenderer::OpenGL;
     const bool bundleVulkan = program.usesGameRuntime && bundle &&
-        (renderer == GameRenderer::Vulkan || (program.selectsGameRenderer && game.vulkan));
+        (renderer == GameRenderer::Vulkan || (renderer == GameRenderer::OpenGL && program.selectsGameRenderer && game.vulkan));
     if (program.usesGameRuntime) {
         const auto required = bundleVulkan ? GameRenderer::Vulkan : renderer;
         if (const auto issue = rendererIssue(game, target, required, bundle); !issue.isEmpty())
@@ -360,6 +368,12 @@ static std::expected<StagedPublish, QString> prepareSlice(const Program& program
                     args.append("-l" + QString::fromLatin1(library));
                 else
                     args.append({"-Xlinker", "/DEFAULTLIB:" + QString::fromLatin1(library) + ".lib"});
+            }
+            if (game.direct3d12) {
+                if (mingw)
+                    args.append({"-ld3d12", "-ldxgi"});
+                else
+                    args.append({"-Xlinker", "/DEFAULTLIB:d3d12.lib", "-Xlinker", "/DEFAULTLIB:dxgi.lib"});
             }
         } else {
             args.append("-lstdc++");

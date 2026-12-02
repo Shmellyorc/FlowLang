@@ -37,7 +37,7 @@ struct Builtin {
 
 inline constexpr bool isGameBuiltin(std::size_t id)
 {
-    return id >= FLOW_GAME_OPEN && id <= FLOW_GAME_RENDERER;
+    return id >= FLOW_GAME_OPEN && id <= FLOW_GAME_GRAPHICS_ADAPTER;
 }
 
 inline constexpr Builtin builtins[]{
@@ -141,6 +141,7 @@ inline constexpr Builtin builtins[]{
     {FLOW_GAME_LETTERBOX, "Draw2D.LetterboxColor", "void", {{{"rgba", Type::Integer}}}},
     {FLOW_GAME_SET_RENDERER, "GameWindow.SetRenderer", "bool", {{{"renderer", Type::String}}}},
     {FLOW_GAME_RENDERER, "GameWindow.Renderer", "string", {}},
+    {FLOW_GAME_GRAPHICS_ADAPTER, "GameWindow.GraphicsAdapter", "string", {}},
     {FLOW_GAME_MODE, "GameWindow.Mode", "string", {}},
     {FLOW_GAME_SET_MODE, "GameWindow.SetMode", "bool", {{{"mode", Type::String}, {"display", Type::Integer, {}, "0"}}}},
     {FLOW_GAME_DISPLAY, "GameWindow.MoveToDisplay", "bool", {{{"display", Type::Integer}}}},
