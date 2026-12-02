@@ -82,7 +82,7 @@ def check(args, backend):
         adapter = next((line for line in transcript.splitlines() if line.startswith("Graphics adapter:")), "")
         assert adapter.removeprefix("Graphics adapter:").strip(), "Missing Direct3D adapter name"
         if os.environ.get("FLOWLANG_D3D12_WARP") == "1":
-            assert "Basic Render Driver" in adapter, adapter
+            assert adapter == "Graphics adapter: Microsoft WARP (software)", adapter
     print(f"{args.target}/{backend}: both rooms presented using the distributed asset pack", flush=True)
 
 

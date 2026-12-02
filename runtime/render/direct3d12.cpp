@@ -115,14 +115,22 @@ public:
         }
         if (auto hr = CreateDXGIFactory1(IID_PPV_ARGS(factory_.GetAddressOf())); FAILED(hr))
             return failure("Creating the DXGI factory", hr);
+        const auto supportsShaders = [](ID3D12Device& device) {
+            D3D12_FEATURE_DATA_SHADER_MODEL shaderModel{D3D_SHADER_MODEL_6_0};
+            return SUCCEEDED(device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) &&
+                shaderModel.HighestShaderModel >= D3D_SHADER_MODEL_6_0;
+        };
         if (!SDL_GetHintBoolean("FLOWLANG_D3D12_WARP", false)) {
             for (UINT i = 0; ; ++i) {
                 ComPtr<IDXGIAdapter1> adapter;
                 if (factory_->EnumAdapters1(i, adapter.GetAddressOf()) != S_OK)
                     break;
                 DXGI_ADAPTER_DESC1 desc{};
+                ComPtr<ID3D12Device> candidate;
                 if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
-                    SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(device_.GetAddressOf())))) {
+                    SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(candidate.GetAddressOf()))) &&
+                    supportsShaders(*candidate.Get())) {
+                    device_ = std::move(candidate);
                     char name[256]{};
                     WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof(name), nullptr, nullptr);
                     adapterName_ = name;
@@ -138,9 +146,7 @@ public:
                 return failure("Creating a Direct3D 12 WARP device", hr);
             adapterName_ = "Microsoft WARP (software)";
         }
-        D3D12_FEATURE_DATA_SHADER_MODEL shaderModel{D3D_SHADER_MODEL_6_0};
-        if (FAILED(device_->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) ||
-            shaderModel.HighestShaderModel < D3D_SHADER_MODEL_6_0)
+        if (!supportsShaders(*device_.Get()))
             return std::unexpected("The Direct3D 12 adapter needs Shader Model 6.0.");
         D3D12_COMMAND_QUEUE_DESC queueDesc{};
         if (auto hr = device_->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(queue_.GetAddressOf())); FAILED(hr))
@@ -223,6 +229,8 @@ public:
 
     Result<Texture> createTexture(TextureDesc desc, std::span<const std::byte> pixels, std::size_t rowPitch) override
     {
+        if (!deviceError_.empty())
+            return std::unexpected(deviceError_);
         if (!desc.size.width || !desc.size.height || desc.size.width > 16384 || desc.size.height > 16384 ||
             rowPitch < std::size_t(desc.size.width) * 4 || pixels.size() / rowPitch < desc.size.height)
             return std::unexpected("Invalid Direct3D 12 texture dimensions or row pitch.");
@@ -253,8 +261,12 @@ public:
         transition(uploadList_.Get(), texture->Get(), D3D12_RESOURCE_STATE_COPY_DEST, shaderRead);
         if (auto status = submit(uploadList_.Get()); !status)
             return std::unexpected(status.error());
-        if (auto status = wait(); !status)
-            return std::unexpected(status.error());
+        if (auto status = wait(); !status) {
+            deviceError_ = status.error();
+            retained_.emplace_back(staging->resource.Get());
+            retained_.emplace_back(texture->Get());
+            return std::unexpected(deviceError_);
+        }
         const Texture id{++next_};
         textures_.emplace(id.id, TextureState{std::move(*texture), pixelFormat});
         return id;
@@ -303,6 +315,8 @@ public:
 
     Result<bool> beginFrame(std::array<float, 4> clear, Extent target) override
     {
+        if (!deviceError_.empty())
+            return std::unexpected(deviceError_);
         if (recording_)
             return std::unexpected("A Direct3D 12 frame is already open.");
         const auto size = window_.drawableSize();
@@ -452,6 +466,7 @@ public:
         }
         const auto hr = swap_->Present(vsync_ ? 1 : 0, !vsync_ && allowTearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
         if (auto status = wait(); !status) {
+            deviceError_ = status.error();
             recording_ = false;
             return status;
         }
@@ -483,7 +498,7 @@ private:
     template<class T>
     void retain(const ComPtr<T>& resource)
     {
-        if (recording_)
+        if (recording_ || !deviceError_.empty())
             retained_.emplace_back(resource.Get());
     }
 
@@ -745,6 +760,7 @@ private:
             if (auto hr = swap.As(&swap_); FAILED(hr))
                 return failure("Opening the Direct3D 12 swap chain", hr);
         } else {
+            swapSize_ = {};
             for (auto& buffer : backBuffers_)
                 buffer.Reset();
             if (auto hr = swap_->ResizeBuffers(backBufferCount, extent.width, extent.height, DXGI_FORMAT_UNKNOWN, flags); FAILED(hr))
@@ -769,7 +785,7 @@ private:
     UINT64 next_ = 0;
     UINT nextDescriptor_ = 0;
     Extent viewportSize_, swapSize_;
-    std::string frameError_, adapterName_;
+    std::string frameError_, deviceError_, adapterName_;
     ComPtr<IDXGIFactory4> factory_;
     ComPtr<ID3D12Device> device_;
     ComPtr<ID3D12CommandQueue> queue_;
