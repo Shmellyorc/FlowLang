@@ -2,3 +2,8 @@
 /build-*/
 /.toolchains/
 /CMakeUserPresets.json
+
+# Local project documentation
+/docs/
+/*.md
+/examples/**/*.md
